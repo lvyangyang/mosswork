@@ -69,7 +69,9 @@ export default defineConfig({
     },
   ],
   globalStyles: path.join(__dirname, 'theme/index.css'),
+  globalUIComponents: [path.join(__dirname, 'theme/BackToTop.tsx')],
   themeConfig: {
+    enableScrollToTop: false,
     localeRedirect: 'auto',
     socialLinks: [
       {
