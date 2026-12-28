@@ -58,6 +58,10 @@ body {
 :root {
   --mosswork-home-width: 1180px;
   --mosswork-home-gutter: clamp(20px, 5vw, 64px);
+  --mosswork-back-to-top-size: 44px;
+  --mosswork-back-to-top-right: max(12px, env(safe-area-inset-right));
+  --mosswork-back-to-top-bottom: max(clamp(56px, 10dvh, 96px), env(safe-area-inset-bottom));
+  --mosswork-back-to-top-space: calc(var(--mosswork-back-to-top-right) + var(--mosswork-back-to-top-size) + 12px);
   --mosswork-home-paper: #fbf9f4;
   --mosswork-home-section: #f3eee5;
   --mosswork-home-card: #fffdf8;
@@ -116,8 +120,9 @@ body {
 .rspress-home-footer > *,
 .rspress-home-explore > *,
 .rspress-home-products > * {
-  width: min(var(--mosswork-home-width), calc(100% - 2 * var(--mosswork-home-gutter)));
-  margin-inline: auto;
+  --home-content-inset: max(var(--mosswork-home-gutter), (100% - var(--mosswork-home-width)) / 2);
+  width: calc(100% - var(--home-content-inset) - max(var(--home-content-inset), var(--mosswork-back-to-top-space)));
+  margin-inline: var(--home-content-inset) auto;
 }
 
 .rspress-home-stage {
@@ -572,20 +577,60 @@ body {
   font-size: 13px;
 }
 
-.rspress-home-back-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-block-size: 44px;
-  margin-inline-start: auto;
-  padding-inline: 14px;
-  border: 1px solid #557568;
-  border-radius: 99px;
-  color: #f2f9f3;
+/* Keep a clear lane for the shared button when the layout has no desktop outline. */
+.rp-doc-layout__container:not(:has(.rp-doc-layout__outline)) :is(.rp-doc-layout__doc-container, .rp-doc-layout__overview) {
+  padding-right: max(var(--rp-content-padding-x), var(--mosswork-back-to-top-space));
 }
 
-.rspress-home-back-top:focus-visible {
-  outline: 2px solid #b5ebc9;
+@media (width < 1280px) {
+  .rp-doc-layout__container .rp-doc-layout__doc-container {
+    padding-right: max(var(--rp-content-padding-x), var(--mosswork-back-to-top-space));
+  }
+
+  :root:has(.rp-doc-layout__outline--open) .mosswork-back-to-top {
+    visibility: hidden;
+  }
+}
+
+@media (width >= 1280px) {
+  :root {
+    --mosswork-back-to-top-right: max(calc(var(--rp-outline-margin-right) + 88px), env(safe-area-inset-right));
+  }
+
+  .rp-doc-layout__outline .rp-outline {
+    max-height: calc(100dvh - var(--rp-nav-height) - var(--rp-banner-height, 0px) - var(--rp-content-padding-y) - var(--mosswork-back-to-top-bottom) - var(--mosswork-back-to-top-size) - 12px);
+  }
+}
+
+.mosswork-back-to-top {
+  position: fixed;
+  right: var(--mosswork-back-to-top-right);
+  bottom: var(--mosswork-back-to-top-bottom);
+  z-index: calc(var(--rp-z-index-aside, 40) + 1);
+  display: grid;
+  place-items: center;
+  width: var(--mosswork-back-to-top-size);
+  height: var(--mosswork-back-to-top-size);
+  border: 1px solid var(--rp-c-divider);
+  border-radius: 50%;
+  background: var(--rp-c-bg);
+  color: var(--rp-c-text-1);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
+  cursor: pointer;
+}
+
+.mosswork-back-to-top > span {
+  display: flex;
+  transform: rotate(180deg);
+}
+
+.mosswork-back-to-top:hover {
+  border-color: var(--rp-c-brand);
+  color: var(--rp-c-brand-dark);
+}
+
+.mosswork-back-to-top:focus-visible {
+  outline: 2px solid var(--rp-c-brand);
   outline-offset: 3px;
 }
 

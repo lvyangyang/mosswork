@@ -138,7 +138,6 @@ description: An open-source, self-hosted AI work and collaboration platform for 
     <span>sudoprivacy.com registration</span>
     <a href="https://beian.miit.gov.cn/" lang="zh">京ICP备20011614号</a>
     <a href="https://www.beian.gov.cn/portal/registerSystemInfo?recordcode=11010802035764" lang="zh">京公网安备 11010802035764号</a>
-    <a class="rspress-home-back-top" href="#home-top">Back to top <span aria-hidden="true">↑</span></a>
   </div>
 </footer>
 </div>

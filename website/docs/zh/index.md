@@ -138,7 +138,6 @@ description: 开源、自托管的企业 AI 工作与协作平台。
     <span>sudoprivacy.com 备案</span>
     <a href="https://beian.miit.gov.cn/" lang="zh">京ICP备20011614号</a>
     <a href="https://www.beian.gov.cn/portal/registerSystemInfo?recordcode=11010802035764" lang="zh">京公网安备 11010802035764号</a>
-    <a class="rspress-home-back-top" href="#home-top">回到顶部 <span aria-hidden="true">↑</span></a>
   </div>
 </footer>
 </div>
