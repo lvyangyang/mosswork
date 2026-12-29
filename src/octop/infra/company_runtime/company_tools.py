@@ -7,6 +7,8 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
+import re
 from typing import Any
 
 from octop.infra.company_runtime.service import CompanyRuntimeService, denied
@@ -15,6 +17,8 @@ from octop.infra.db.repos.company_runtime import encode
 from octop.infra.users.capabilities import SEARCH_CAPABILITY, STT_CAPABILITY, TTS_CAPABILITY
 from octop.infra.utils.asyncio import offload
 from octop.infra.voice.manager import VoiceManager
+
+logger = logging.getLogger(__name__)
 
 
 def voice(svc: CompanyRuntimeService) -> VoiceManager:
@@ -28,6 +32,10 @@ def _search_arguments(tool_name: str, query: str) -> dict[str, Any]:
     if tool_name == "parallel_search_web_search":
         return {"objective": query, "search_queries": [query]}
     return {"query": query}
+
+
+def _redacted(reason: str) -> str:
+    return re.sub(r"(?i)\b(key|token)=[^&\s'\"]+", r"\1=***", reason[:500])
 
 
 async def search(svc: CompanyRuntimeService, task_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -56,8 +64,13 @@ async def _search(svc: CompanyRuntimeService, body: dict[str, Any]) -> dict[str,
             available[0].ainvoke(_search_arguments(available[0].name, query)), 90
         )
     except Exception as exc:
+        logger.warning(
+            "company web search via %s raised %s", available[0].name, _redacted(repr(exc))
+        )
         raise denied("company_web_search_failed", 502) from exc
     if isinstance(result, str) and result.startswith("Error:"):
+        # Providers report failures as text; keep the cause in the server log only.
+        logger.warning("company web search via %s failed: %s", available[0].name, _redacted(result))
         raise denied("company_web_search_failed", 502)
     return {"content": str(result)[:40000], "provider": available[0].name}
 
