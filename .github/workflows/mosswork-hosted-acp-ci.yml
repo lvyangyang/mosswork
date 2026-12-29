@@ -1,0 +1,24 @@
+name: Hosted ACP checks
+
+on:
+  pull_request:
+    paths:
+      - 'src/octop/infra/native_host/hosted.py'
+      - 'src/octop/infra/native_host/hosted_worker.py'
+      - 'tests/unit/infra/native_host/test_hosted_stdio.py'
+      - '.github/workflows/mosswork-hosted-acp-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-handshake:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+      - run: uv run --locked pytest tests/unit/infra/native_host/test_hosted_stdio.py -q

@@ -16,6 +16,7 @@ PROJECT_WORKFLOWS = {
     ".github/workflows/mosswork-ci.yml",
     ".github/workflows/mosswork-dashboard-ci.yml",
     ".github/workflows/mosswork-enterprise-ci.yml",
+    ".github/workflows/mosswork-hosted-acp-ci.yml",
     ".github/workflows/mosswork-identity-ci.yml",
     ".github/workflows/mosswork-release.yml",
     ".github/workflows/mosswork-desktop-update.yml",
