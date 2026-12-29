@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from acp.connection import Connection
 from acp.exceptions import RequestError
@@ -244,8 +245,33 @@ async def runtime(home: Path) -> AsyncIterator[DashboardAgent]:
         yield DashboardAgent(registry, services.repos)
 
 
+class _WindowsProtocolOutput(asyncio.WriteTransport):
+    def __init__(self, output: BinaryIO) -> None:
+        self._output = output
+        self._closing = False
+
+    def write(self, data: bytes | bytearray | memoryview) -> None:
+        self._output.write(data)
+        self._output.flush()
+
+    def is_closing(self) -> bool:
+        return self._closing
+
+    def close(self) -> None:
+        self._closing = True
+
+
 async def main() -> None:
     reader, writer = await stdio_streams(limit=FRAME_LIMIT)
+    if os.name == "nt":
+        # ACP's Windows writer looks up sys.stdout on every write. Keep the
+        # protocol on the original pipe when redirecting runtime output below.
+        writer = asyncio.StreamWriter(
+            _WindowsProtocolOutput(sys.stdout.buffer),
+            asyncio.StreamReaderProtocol(reader),
+            None,
+            asyncio.get_running_loop(),
+        )
     sys.stdout = sys.stderr
     async with runtime(Path(sys.argv[1])) as agent:
         await agent.serve(reader, writer)
