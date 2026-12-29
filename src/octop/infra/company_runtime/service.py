@@ -47,8 +47,10 @@ from octop.infra.utils.stream_timeout import bounded_stream
 logger = logging.getLogger(__name__)
 
 
-def denied(reason: str, status: int = 409) -> MossworkError:
-    return MossworkError(ErrorCode.FORBIDDEN, reason, status=status, details={"reason": reason})
+def denied(reason: str, status: int = 409, cause: str = "") -> MossworkError:
+    """``cause`` joins the exception message only; clients still receive the bare ``reason``."""
+    message = f"{reason}: {cause}" if cause else reason
+    return MossworkError(ErrorCode.FORBIDDEN, message, status=status, details={"reason": reason})
 
 
 def legacy_profile(
