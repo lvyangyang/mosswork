@@ -277,7 +277,7 @@ function ConfigureDrawer({
                     : "setupWizard.search.required",
                   { key },
                 )}
-                autoComplete="off"
+                autoComplete="new-password"
               />
             </Form.Item>
           ))}
