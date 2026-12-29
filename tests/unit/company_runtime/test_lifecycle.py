@@ -87,13 +87,13 @@ async def test_pending_status_poll_cannot_interrupt_finalization(
                 model_waiting.set()
                 await asyncio.wait_for(polling.wait(), 10)
                 if action == "fail":
-                    # Terminal failure isolates cleanup from retry/backoff timing.
+                    # 401 is never retried, which isolates cleanup from retry/backoff timing.
                     failures += 1
                     request = httpx.Request("POST", "https://model.test/chat")
                     raise httpx.HTTPStatusError(
                         "model failed during status poll",
                         request=request,
-                        response=httpx.Response(400, request=request),
+                        response=httpx.Response(401, request=request),
                     )
                 if action in {"cancel", "close"}:
                     await asyncio.Event().wait()
