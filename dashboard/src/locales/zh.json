@@ -2,6 +2,7 @@
   "executionNodes": {
     "title": "执行节点",
     "workers": "Worker 节点",
+    "webs": "Web 节点",
     "slotsHelp": "等待审批、取消中和未确认停止的任务也计入并发数。每个 Docker 容器按内存上限预留容量。",
     "cluster": "全站任务占用 {{runs}} · 沙箱预留 {{memory}} · 可接单节点 {{online}}",
     "mismatch": "配置合计为 {{runs}} 个任务名额、{{memory}} 沙箱内存，与全站生效上限不同。请核对站点配置。",

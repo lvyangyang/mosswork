@@ -222,6 +222,30 @@ Control、Web、Communication 分机时，先在相关机器的 `secrets/im-iden
 
 数据库可用后，在 Control 机运行 `sudo ./start.sh` 发起迁移，随即在另一个终端启动独立通信机。若 PG 和通信同机，先启动该机，PG 就绪后立即启动 Control。通信机最多等待迁移 180 秒，超时后在迁移完成时重跑。Control 和通信就绪后再启动 Web、Edge 和 Worker。Worker 与 Control 同机时自动取码，仍需 Edge 可达。
 
+### 多台 Web 共用一个入口
+
+原单体继续使用原安装器。单 Web 站点保留 `WEB_ENDPOINT` 即可。一个站点只运行一个 Control。第二个 Control 连接同一业务库时会拒绝启动。Control 中断时，即使 Web 进程存活，需要 Control 的请求也会失败。
+
+1. 首次扩容前先将原站升级到同一版本。在新主机使用相同的安装包，按上表设置 `ROLES=web`。沿用相同的站点名、业务库、通信身份、员工入口、通信地址和 Control 地址。每台 Web 的 `WEB_ENDPOINT` 填本机独有的内网地址和端口。确认它能直连每台 Worker。
+2. 在新机执行 `sudo ./start.sh`，从 Edge 机访问新 Web 的 `/api/health/ready`，确认返回 HTTP 200。在「应用设置 → 执行节点」核对 Web 地址、租约和本次启动代次。
+3. 仅在 Edge 主机的 `config/site.env` 中添加以下配置，列出所有接收新请求的 Web。若与 Web 同机，保留原来的 `WEB_ENDPOINT`。旧签发站点保留原签发字段。
+
+```dotenv
+WEB_ENDPOINTS=10.0.1.158:18080,10.0.1.160:18080
+```
+
+4. 在 Edge 机执行 `sudo ./start.sh --role edge`。Nginx 按当前连接数分流。连接失败的节点会暂时退出分流，10 秒后可再次尝试。已建立的 WebSocket 或流式请求无法迁移到另一台 Web。连接中断时需要客户端重连。
+5. 排空时从列表去掉目标地址，保留至少一个健康地址，重载 Edge，等待原连接结束，再在目标机执行 `sudo ./stop.sh --role web`。同地址重新启动会产生新代次。异常关机后需等旧租约失效。
+6. 永久移除时在 Control 机执行 `sudo ./status.sh`，核对完整节点名和最后代次。以下命令以站点 `office` 为例，替换容器名、地址和代次。单纯重启无需移除。
+
+```bash
+sudo docker exec moss-office-control-1 mosswork execution remove-web --node web@10.0.1.160:18080 --incarnation <最后代次>
+```
+
+整站升级按批次开始时的登记名单逐台等待 Web，包括已经停止但未移除的节点。地址变更前先移除旧登记。升级期间不要增减节点或修改入口。回到原单 Web 配置时，先确认 `WEB_ENDPOINT` 指向保留的实例，再删除 `WEB_ENDPOINTS` 并重载 Edge。
+
+动态 Worker 领码后尚未首次启动时，升级会核实加入记录、历史任务和资源归属。确认从未上线且没有任何归属的节点保留登记，在升级完成或中止前暂停首次接入。升级后用同版本安装包和原身份启动。已运行过的节点仍需原机参与升级并提交停止证明。
+
 <a id="accept"></a>
 
 ## 8. 验收和日常运维

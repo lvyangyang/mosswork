@@ -1414,6 +1414,8 @@ class ExecutionRepo:
                     )
             for row in rows:
                 row["origin"], row["address"] = addresses.get(row["node_id"], (None, None))
+                if row["role"] == "web" and row["node_id"].startswith("web@"):
+                    row["address"] = row["node_id"][4:]
             return rows
 
     def node_overview(self) -> list[dict[str, Any]]:
@@ -1476,6 +1478,8 @@ class ExecutionRepo:
             addresses = self._worker_addresses(conn)
             for entry in result:
                 entry["origin"], entry["address"] = addresses.get(entry["node_id"], (None, None))
+                if entry["role"] == "web" and entry["node_id"].startswith("web@"):
+                    entry["address"] = entry["node_id"][4:]
             if policy:
                 slots = sum(
                     item["sandbox_slots"] * item["tasks_per_sandbox"] for item in policy.values()
@@ -1686,6 +1690,17 @@ class ExecutionRepo:
                     raise ExecutionConflict("worker_resource_mismatch_" + mismatches[0])
             capacity = sandbox_slots * tasks_per_sandbox
             old = conn.execute("SELECT * FROM execution_nodes WHERE node_id=?", (node,)).fetchone()
+            # A legacy single-Web batch publishes its first named Web at the end.
+            if (
+                role == "web"
+                and node.startswith("web@")
+                and not old
+                and conn.execute(
+                    "SELECT 1 FROM settings WHERE key='execution.upgrade_batch' AND EXISTS "
+                    "(SELECT 1 FROM execution_nodes WHERE role='web' AND node_id LIKE 'web@%')"
+                ).fetchone()
+            ):
+                raise ExecutionConflict("web_upgrade_in_progress")
             if (
                 role == "worker"
                 and conn.execute(
@@ -1715,6 +1730,7 @@ class ExecutionRepo:
                 old
                 and (old["incarnation"] != incarnation or old["state"] != "ready")
                 and old["state"] != "stopped"
+                and not (role == "web" and old["lease_until"] <= now)
             ):
                 raise ExecutionConflict("executor_stop_unconfirmed")
             other = conn.execute(
@@ -1724,7 +1740,12 @@ class ExecutionRepo:
             ).fetchone()
             if other:
                 raise ExecutionConflict("execution_mode_conflict")
-            if old and old["state"] == "stopped" and old["incarnation"] != incarnation:
+            if (
+                role != "web"
+                and old
+                and old["state"] == "stopped"
+                and old["incarnation"] != incarnation
+            ):
                 conn.execute(
                     "UPDATE execution_owners SET incarnation=?,token=token+1 WHERE node_id=? AND incarnation=?",
                     (incarnation, node, old["incarnation"]),
@@ -1787,6 +1808,29 @@ class ExecutionRepo:
                 "UPDATE execution_nodes SET lease_until=?,updated_at=? WHERE node_id=?",
                 (now + ttl, now, node),
             )
+
+    def stop_web(self, node: str, incarnation: str) -> None:
+        # A Web never owns an execution slot or workspace. Never release a replacement.
+        with self._transaction() as (conn, now):
+            conn.execute(
+                "UPDATE execution_nodes SET state='stopped',lease_until=?,updated_at=? "
+                "WHERE role='web' AND node_id=? AND incarnation=?",
+                (now, now, node, incarnation),
+            )
+
+    def remove_web(self, node: str, incarnation: str) -> None:
+        with self._transaction() as (conn, now):
+            if conn.execute(
+                "SELECT 1 FROM settings WHERE key='execution.upgrade_batch'"
+            ).fetchone():
+                raise ExecutionConflict("web_upgrade_in_progress")
+            removed = conn.execute(
+                "DELETE FROM execution_nodes WHERE role='web' AND node_id=? AND incarnation=? "
+                "AND (state='stopped' OR lease_until<=?) RETURNING node_id",
+                (node, incarnation, now),
+            ).fetchone()
+            if not removed:
+                raise ExecutionConflict("web_not_stopped")
 
     def drain(self, node: str, incarnation: str) -> None:
         with self._transaction() as (conn, now):

@@ -77,6 +77,26 @@ def host(tmp_path, monkeypatch):
     )
 
 
+def test_web_pool_overlay_preserves_signed_routes_and_quota_overrides(host, monkeypatch):
+    host.install("edge", "one")
+    signed = host.issued.read_bytes()
+    original = host.operator.read_bytes().replace(b"SANDBOX_SLOTS=2", b"SANDBOX_SLOTS=6")
+    host.operator.write_bytes(original)
+    host.run()
+    old = host.effective.read_bytes()
+    assert b"WORKER_OVERRIDES" in old
+    monkeypatch.setenv("VALIDATE_ONLY", "1")
+    host.operator.write_bytes(original + b"WEB_ENDPOINTS=10.1.2.3:9101,10.1.2.5:9101\n")
+    host.run()
+    settings = host.provisioning.config(host.effective)
+    assert settings["WEB_ENDPOINTS"] == "10.1.2.3:9101,10.1.2.5:9101"
+    host.provisioning.material(settings, "edge")
+    assert host.issued.read_bytes() == signed
+    host.operator.write_bytes(original)
+    host.run()
+    assert host.effective.read_bytes() == old
+
+
 def test_issued_defaults_and_literal_password_need_no_control_or_database(host, monkeypatch):
     monkeypatch.setenv("LIVE_WORKERS", "one")
     password = host.grant["db"].encode()

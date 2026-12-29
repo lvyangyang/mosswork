@@ -32,6 +32,7 @@ from provisioning import (
     require,
     site_origin,
     validate_data_root,
+    web_endpoints,
     worker_ca,
 )
 
@@ -46,6 +47,7 @@ FIELDS = {
     "WORKER_JOIN_URL",
     "CONTROL_ENDPOINT",
     "WEB_ENDPOINT",
+    "WEB_ENDPOINTS",
     "IM_ENDPOINT",
     "WORKER_ID",
     "WORKER_IP",
@@ -123,12 +125,17 @@ def port(value, key):
 def addresses(fields, roles):
     result = {}
     app = private_ip(fields["APP_IP"]) if "APP_IP" in fields else None
+    if "WEB_ENDPOINTS" in fields:
+        require("edge" in roles, "WEB_ENDPOINTS 仅用于 Edge 所在主机")
+        result["WEB_ENDPOINTS"] = fields["WEB_ENDPOINTS"]
     for key, owner, clients, default in (
         ("CONTROL_ENDPOINT", "control", {"web", "edge"}, 18081),
         ("WEB_ENDPOINT", "web", {"edge"}, 18080),
         ("IM_ENDPOINT", "communication", {"control", "web"}, 8090),
     ):
         if owner not in roles and not clients.intersection(roles):
+            continue
+        if key == "WEB_ENDPOINT" and "web" not in roles and "WEB_ENDPOINTS" in fields:
             continue
         if owner in roles and app:
             result[key] = endpoint(fields.get(key, f"{app}:{default}"))
@@ -166,6 +173,8 @@ def addresses(fields, roles):
             result.update(CONTROL_URL=result[key], EDGE_IP=host)
     if "PUBLIC_URL" in result and "CONTROL_URL" in result:
         require(result["PUBLIC_URL"] != result["CONTROL_URL"], "PUBLIC_URL 与 WORKER_JOIN_URL 冲突")
+    if "WEB_ENDPOINTS" in result:
+        result["WEB_ENDPOINTS"] = ",".join(web_endpoints(result))
     return result
 
 

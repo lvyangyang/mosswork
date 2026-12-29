@@ -2,6 +2,7 @@
   "executionNodes": {
     "title": "Execution nodes",
     "workers": "Worker nodes",
+    "webs": "Web nodes",
     "slotsHelp": "Runs awaiting approval, cancellation or confirmation of a stop count toward concurrency. Each Docker container reserves its full memory limit.",
     "cluster": "Cluster task slots {{runs}} · Reserved memory {{memory}} · Available workers {{online}}",
     "mismatch": "The configuration specifies {{runs}} task slots and {{memory}} of sandbox memory. Check why the effective cluster limits differ.",

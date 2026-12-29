@@ -550,6 +550,7 @@ def test_preflight_reads_recorded_uncompressed_sizes_instead_of_gzip_l(tmp_path)
     checker.write_text(
         "#!/usr/bin/env bash\n"
         "if [[ $* == */delivery/images.tsv* && $* == *--fast* ]]; then exit 0; fi\n"
+        "if [[ $* == *--verify-archive* ]]; then cat >/dev/null; fi\n"
         'echo "sha256:"$(printf "b%.0s" {1..64})\n'
     )
     checker.chmod(0o755)

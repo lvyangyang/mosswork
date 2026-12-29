@@ -105,6 +105,22 @@ def remove_worker(node: str) -> None:
     click.echo(json.dumps({"removed": node}))
 
 
+@execution.command("remove-web")
+@click.option("--node", required=True)
+@click.option("--incarnation", required=True)
+def remove_web(node: str, incarnation: str) -> None:
+    """从升级名单移除已停止的 Web 实例。"""
+    with open_cli_services(migrate=False) as services:
+        try:
+            services.execution_repo.remove_web(node, incarnation)
+        except ValueError as exc:
+            key = "worker.upgrade" if str(exc) == "web_upgrade_in_progress" else "web_not_stopped"
+            raise click.ClickException(
+                tr(f"execution.{key}", resolve_cli_locale(migrate=False))
+            ) from exc
+    click.echo(json.dumps({"removed": node}))
+
+
 @execution.command("nodes")
 @click.option("--json", "as_json", is_flag=True, help="输出原始 JSON。")
 @click.pass_context

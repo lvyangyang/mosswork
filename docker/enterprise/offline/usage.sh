@@ -5,9 +5,10 @@ offline_help() {
   echo "moss-server 多角色离线部署 · $action"
   case "$action" in
     start)
-      echo '用法  sudo ./start.sh [--role worker] [--install-dir 目录]'
+      echo '用法  sudo ./start.sh [--role worker|edge] [--install-dir 目录]'
       echo '新站先用 sudo ./init.sh 从模板创建 config/site.env，编辑后启动。默认使用脚本所在目录。'
       echo '示例  sudo ./start.sh   或   sudo ./start.sh --role worker'
+      echo '更新 WEB_ENDPOINTS 后，在 Edge 机执行 sudo ./start.sh --role edge。'
       echo '首次加入远端 Worker 时，请在 Control 上执行 sudo ./deploy.sh join-code。'
       echo '仅在隐藏输入提示中填写加入码，已登记节点直接复用本机身份。';;
     init)

@@ -289,17 +289,71 @@ def upgrade_capacity(conn, batch, settings, targets, operator, installed, output
     atomic(output / "env", b"\n".join(content) + b"\n")
 
 
-def check_worker_generations(conn, workers):
+def pending_join(conn, site, node, origin):
+    """Only a redeemed dynamic join with no prior execution can await first startup."""
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key=%s", ("execution.enrollment." + node,)
+    ).fetchone()
+    registration = json.loads(row[0]) if row else {}
+    code = registration.get("code_digest", "")
+    if not (
+        registration.get("request_id")
+        and re.fullmatch("[a-f0-9]{64}", code)
+        and re.fullmatch("[a-f0-9]{64}", registration.get("digest", ""))
+        and registration.get("desired", {}).get("origin") == origin
+    ):
+        return False
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key=%s", ("execution.join_code." + code,)
+    ).fetchone()
+    issued = json.loads(row[0]) if row else {}
+    if not (issued.get("used") and issued.get("site") == site and issued.get("node") == node):
+        return False
+    for key in ("execution.employee_nodes", "execution.worker_resources"):
+        row = conn.execute("SELECT value FROM settings WHERE key=%s", (key,)).fetchone()
+        if row and node in json.loads(row[0]):
+            return False
+    return not conn.execute(
+        "SELECT 1 FROM settings WHERE key=%s "
+        "UNION ALL SELECT 1 FROM execution_nodes WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_stops WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_node_capacity WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_placements WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_owners WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_workspaces WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_sandboxes WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_device_connections WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM execution_runs WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM source_package_owners WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM source_draft_editors WHERE node_id=%s "
+        "UNION ALL SELECT 1 FROM source_node_shards WHERE node_id=%s LIMIT 1",
+        ("execution.starting." + node, *((node,) * 12)),
+    ).fetchone()
+
+
+def check_worker_generations(conn, workers, *, dynamic_site=None):
     registered = conn.execute(
         "SELECT node_id FROM execution_nodes WHERE role='worker' "
         "AND container_id<>'' AND incarnation<>''"
     ).fetchall()
     missing = sorted(set(workers) - {row[0] for row in registered})
+    pending = []
+    if (
+        missing
+        and dynamic_site
+        and conn.execute("SELECT value FROM settings WHERE key='execution.dynamic_site'").fetchone()
+        == (dynamic_site,)
+    ):
+        pending = [
+            node for node in missing if pending_join(conn, dynamic_site, node, workers[node])
+        ]
+        missing = sorted(set(missing) - set(pending))
     require(
         not missing,
         f"以下节点缺少已登记的容器代次，无法核实停止证明：{', '.join(missing)}。"
         "已撤销授权的节点也须核对工作区归属和停止证明，请先核对旧站。",
     )
+    return pending
 
 
 def revoked_workers(conn, workers):
@@ -421,7 +475,15 @@ def main():
                     print(*revoked_workers(conn, settings["WORKERS"].keys() & set(targets)))
                     return
                 if action == "preflight":
-                    check_worker_generations(conn, workers)
+                    pending = check_worker_generations(
+                        conn,
+                        workers,
+                        dynamic_site=site if os.getenv("MOSSWORK_DYNAMIC_WORKERS") else None,
+                    )
+                    if pending:
+                        print(
+                            "保留尚未首次启动的 Worker 登记：" + ", ".join(pending), file=sys.stderr
+                        )
                     if local or (
                         Path("/site/.dynamic-workers").exists()
                         and not os.getenv("MOSS_CONVERT_SITE")
@@ -450,6 +512,8 @@ def main():
         args.extend(["--output", "/backup"])
     else:
         script = "upgrade_sync.py"
+        if "web" in targets:
+            args.extend(["--web-endpoint", settings["WEB_ENDPOINT"]])
         args.extend(
             [
                 "--roles",

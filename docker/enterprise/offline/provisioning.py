@@ -46,6 +46,21 @@ def endpoint(value):
     return f"{private_ip(host)}:{int(port)}"
 
 
+def web_endpoints(settings):
+    raw = settings.get("WEB_ENDPOINTS")
+    if not raw:
+        return [endpoint(settings["WEB_ENDPOINT"])]
+    peers = [endpoint(item.strip()) for item in raw.split(",")]
+    require(len(set(peers)) == len(peers), "Duplicate WEB_ENDPOINTS")
+    reserved = {settings.get(key) for key in ("CONTROL_ENDPOINT", "IM_ENDPOINT", "PG_ENDPOINT")}
+    for key in ("PUBLIC_URL", "CONTROL_URL"):
+        if value := settings.get(key):
+            url = urlsplit(value)
+            reserved.add(f"{url.hostname}:{url.port or (443 if url.scheme == 'https' else 80)}")
+    require(not reserved.intersection(peers), "Conflicting WEB_ENDPOINTS")
+    return peers
+
+
 def memory_bytes(value):
     match = MEMORY.fullmatch(str(value).strip())
     require(match, "sandbox_memory must be a positive integer with b, k, m or g suffix")

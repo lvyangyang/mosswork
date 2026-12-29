@@ -205,6 +205,44 @@ def test_remote_worker_requires_only_business_database(host, tmp_path):
     assert db.hostname == "10.0.1.159" and db.port == 19182
 
 
+def test_edge_multiple_webs_and_local_web_identity(host, tmp_path):
+    fields = (
+        "APP_IP=10.0.1.158\nWORKER_JOIN_URL=http://10.0.1.158:19181\n"
+        "WEB_ENDPOINTS=10.0.1.158:18080, 10.0.1.29:18080\n"
+    )
+    _, services = host("app", fields + REMOTE + BUSINESS + COMMUNICATION)
+    assert services["web"]["environment"]["MOSSWORK_NODE_ID"] == "web@10.0.1.158:18080"
+    nginx = (tmp_path / "data/edge/nginx/site.conf").read_text()
+    assert "least_conn;" in nginx and "zone moss_web" in nginx
+    for ip in ("10.0.1.158", "10.0.1.29"):
+        assert f"server {ip}:18080 max_fails=1 fail_timeout=10s;" in nginx
+    assert "proxy_pass http://moss_web;" in nginx
+    assert "non_idempotent" not in nginx
+    assert "location ^~ /_cluster/ { return 404; }" in nginx
+    assert "proxy_request_buffering off;" in nginx
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "10.0.1.1:80",
+        "8.8.8.8:80",
+        "10.0.1.1:0",
+        "10.0.1.1:18081",
+        "10.0.1.1:19180",
+        "10.0.1.1:90;bad",
+        "",
+    ],
+)
+def test_edge_rejects_unsafe_peers(host, other):
+    with pytest.raises(ValueError):
+        host(
+            "edge",
+            "APP_IP=10.0.1.1\nCONTROL_ENDPOINT=10.0.1.1:18081\n"
+            "WORKER_JOIN_URL=http://10.0.1.1:19181\nWEB_ENDPOINTS=10.0.1.1:80," + other,
+        )
+
+
 def test_edge_only_requires_no_database(host):
     _, services = host(
         "edge",

@@ -137,7 +137,7 @@ running_snapshot() {
 
 start_from_config() {
   local configured fixed worker=false control=false code='' snapshot live=0 previous running
-  [[ -z $requested_role || $requested_role == worker ]] || die '请用 ROLES 配置本机角色，或指定 --role worker。'
+  [[ -z $requested_role || $requested_role == worker || $requested_role == edge ]] || die '请用 ROLES 配置本机角色，或指定 --role worker、--role edge。'
   [[ ! -L $site/config && -f $site/config/site.env && ! -L $site/config/site.env && ! -L $envfile ]] ||
     die '请检查 config/site.env。新站可执行 sudo ./init.sh 生成后编辑，旧站请恢复原配置。'
   [[ ! -e $site/.upgrade-state ]] || die '上次升级未完成，请使用原升级包续跑。'
@@ -184,6 +184,10 @@ start_from_config() {
   if [[ $requested_role == worker ]]; then
     $worker || die '本机未配置 Worker'
     configured=worker
+  elif [[ $requested_role == edge ]]; then
+    [[ ,$configured, == *,edge,* ]] || die '本机未配置 Edge'
+    configured=edge
+    worker=false
   fi
   fixed=,$configured,
   fixed=${fixed/,worker,/,}

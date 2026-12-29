@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from migrate_resources import Json, _shared, chunk_sizes, digest, inventory, plan, scan
+from upgrade_sync import pending_fence
 
 from octop.config import load_config
 from octop.infra.db.factory import open_database
@@ -160,6 +161,29 @@ class Migration:
             )
         self.topology = services.execution_repo.topology()
         self.workers = sorted(self.topology)
+        # A read-only Worker importer has no runtime role flags. Use the same
+        # frozen batch as Control even when the import container lacks them.
+        if backup_id:
+            with self.db.connect() as conn:
+                if conn.execute(
+                    "SELECT 1 FROM settings WHERE key='execution.upgrade_batch' AND value=?",
+                    (backup_id,),
+                ).fetchone():
+                    pending = (
+                        conn.execute(
+                            "SELECT spec->'pending_workers' FROM moss_offline_upgrade_sync WHERE batch=?",
+                            (backup_id,),
+                        ).fetchone()[0]
+                        or []
+                    )
+                    for node in pending:
+                        if not conn.execute(
+                            "SELECT 1 FROM settings WHERE key=? AND value=? "
+                            "AND NOT EXISTS(SELECT 1 FROM execution_nodes WHERE node_id=?)",
+                            ("execution.quarantine." + node, pending_fence(backup_id), node),
+                        ).fetchone():
+                            raise ValueError(f"pending Worker fence lost: {node}")
+                        self.workers.remove(node)
 
     def _identity(self, conn: Any) -> str:
         if not conn.execute("SELECT to_regclass('public.offline_site')").fetchone()[0]:

@@ -373,10 +373,16 @@ compose=(docker compose --env-file "$envfile" -p "moss-$project" -f "$model")
 if selected web; then manage clients; fi
 up() {
   # Older Compose releases can wait for unrelated services of this project.
-  local target=$1 cid state deadline=$((SECONDS + 240))
+  local target=$1 cid state previous='' deadline=$((SECONDS + 240))
+  if [[ $target == edge && $upgrading == false ]]; then previous=$(service_ids -q edge); fi
   "${compose[@]}" up --no-deps --no-build -d "$target"
   cid=$(service_ids -aq "$target")
   [[ -n $cid ]] || die "Missing $target container after compose up"
+  # Compose does not notice changes inside a bind-mounted nginx directory.
+  if [[ $cid == "$previous" ]]; then
+    docker exec "$cid" nginx -t
+    docker exec "$cid" nginx -s reload
+  fi
   # Workers need nginx's private Control route while the public Web is stopped.
   if [[ $target == edge && ${MOSS_SITE_INTERNAL_EDGE:-} == 1 ]] && $upgrading; then
     docker exec "$cid" nginx -t

@@ -307,10 +307,13 @@ function NodeDrawer({ node, close }: { node: string; close: () => void }) {
   );
 }
 
-const loadWorkers = async () =>
-  (await executionNodesApi.list()).nodes.filter(
-    (node) => node.role === "worker",
-  );
+const loadNodes = async () => {
+  const { nodes } = await executionNodesApi.list();
+  return {
+    workers: nodes.filter((node) => node.role === "worker"),
+    webs: nodes.filter((node) => node.role === "web" && node.address),
+  };
+};
 const slots = (used: number, total: number) =>
   `${used} / ${Math.max(0, total)}`;
 
@@ -402,8 +405,8 @@ export default function ExecutionNodes() {
         title={t("executionNodes.workers")}
         description={t("executionNodes.slotsHelp")}
       />
-      <Snapshot load={loadWorkers}>
-        {(workers, asOf, timezone) => (
+      <Snapshot load={loadNodes}>
+        {({ workers, webs }, asOf, timezone) => (
           <>
             <ClusterSummary workers={workers} asOf={asOf} />
             <Table<ExecutionNode>
@@ -549,6 +552,49 @@ export default function ExecutionNodes() {
                 },
               ]}
             />
+            {webs.length > 0 && (
+              <>
+                <Typography.Title level={5} style={{ marginTop: 20 }}>
+                  {t("executionNodes.webs")}
+                </Typography.Title>
+                <Table<ExecutionNode>
+                  size="small"
+                  dataSource={webs}
+                  rowKey="node_id"
+                  pagination={page}
+                  scroll={scroll}
+                  columns={[
+                    {
+                      title: t("executionNodes.address"),
+                      dataIndex: "address",
+                    },
+                    {
+                      title: t("executionNodes.state"),
+                      render: (_, node) =>
+                        stateTag(
+                          node.state === "ready" && node.lease_until <= asOf
+                            ? "suspect"
+                            : node.state,
+                        ),
+                    },
+                    {
+                      title: t("executionNodes.updated"),
+                      render: (_, node) =>
+                        formatServerDateTime(node.updated_at, timezone),
+                    },
+                    {
+                      title: t("executionNodes.lease"),
+                      render: (_, node) =>
+                        formatServerDateTime(node.lease_until, timezone),
+                    },
+                    {
+                      title: t("executionNodes.incarnation"),
+                      dataIndex: "incarnation",
+                    },
+                  ]}
+                />
+              </>
+            )}
           </>
         )}
       </Snapshot>
