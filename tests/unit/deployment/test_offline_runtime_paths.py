@@ -99,6 +99,22 @@ start_from_config
     assert not (tmp_path / ".env").exists()
 
 
+@pytest.mark.parametrize(("previous", "reload"), [("", False), ("old", False), ("same", True)])
+def test_edge_only_reloads_a_reused_running_container(tmp_path, previous, reload):
+    script = r"""
+eval "$(sed -n '/^up() {$/,/^}$/p' "$1/deploy.sh")"
+compose=(true)
+upgrading=false
+service_ids() { if [[ $1 == -q ]]; then echo "PREVIOUS"; else echo same; fi; }
+docker() { if [[ $1 == inspect ]]; then echo 'running healthy'; else echo "$*"; fi; }
+up edge
+"""
+    result = run(tmp_path, script.replace("PREVIOUS", previous))
+    assert result.returncode == 0, result.stderr
+    expected = ["exec same nginx -t", "exec same nginx -s reload"] if reload else []
+    assert result.stdout.splitlines() == expected
+
+
 @pytest.mark.parametrize(("role", "validate"), [("control", "1"), ("worker", "0")])
 def test_converted_host_uses_operator_config_from_install_prefix(tmp_path, role, validate):
     (tmp_path / "install/config").mkdir(parents=True)

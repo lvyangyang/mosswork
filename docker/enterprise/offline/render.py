@@ -6,7 +6,16 @@ import secrets
 from urllib.parse import urlsplit
 
 from checks import CONTAINER_PORTS, listeners
-from provisioning import STATE, atomic, encode, fingerprint, material, normalize_worker, require
+from provisioning import (
+    STATE,
+    atomic,
+    encode,
+    fingerprint,
+    material,
+    normalize_worker,
+    require,
+    web_endpoints,
+)
 
 from octop.infra.execution.profiles import sandbox_limits
 
@@ -27,6 +36,25 @@ def health(url):
 
 def proxy(settings, role_root):
     blocks = ["map $http_upgrade $connection_upgrade { default upgrade; '' close; }"]
+    discovery = settings.get("WEB_DISCOVERY") == "auto"
+    peers = [] if discovery else web_endpoints(settings)
+    if discovery or len(peers) > 1:
+        upstream = "moss_web"
+        blocks += [
+            "upstream moss_web {",
+            "zone moss_web 256k;",
+            "least_conn;",
+            *(f"server {peer} max_fails=1 fail_timeout=10s;" for peer in peers),
+        ]
+        if discovery:
+            # The private Worker route must start before the first Web joins.
+            cache = role_root / "discovery/peers.conf"
+            if not cache.exists():
+                atomic(cache, b"")
+            blocks += ["server 127.0.0.1:1 down;", "include /run/moss-edge/peers.conf;"]
+        blocks.append("}")
+    else:
+        upstream = peers[0]
     dynamic = settings.get("DYNAMIC_WORKERS") == "1"
     if dynamic:
         blocks.append("limit_req_zone $binary_remote_addr zone=worker_enrollment:1m rate=10r/m;")
@@ -35,7 +63,6 @@ def proxy(settings, role_root):
         "proxy_http_version 1.1;",
         "proxy_buffering off;",
         "proxy_request_buffering off;",
-        "proxy_next_upstream off;",
         "proxy_read_timeout 3600s;",
     ]
     for side in ("public", "control"):
@@ -63,14 +90,28 @@ def proxy(settings, role_root):
                 "location ^~ /_cluster/ { return 404; }",
                 "location / {",
                 "client_max_body_size 512m;",
-                f"proxy_pass http://{settings['WEB_ENDPOINT']};",
+                f"proxy_pass http://{upstream};",
                 "proxy_set_header Upgrade $http_upgrade;",
                 "proxy_set_header Connection $connection_upgrade;",
                 "proxy_set_header X-Forwarded-Proto $scheme;",
                 "proxy_set_header X-Forwarded-For $remote_addr;",
             ]
+            if discovery:
+                lines.append("error_page 502 =503 @no_web;")
+            if discovery or len(peers) > 1:
+                # Nginx never retries a transmitted POST/PATCH without non_idempotent.
+                lines += [
+                    "proxy_connect_timeout 2s;",
+                    "proxy_next_upstream error timeout;",
+                    "proxy_next_upstream_timeout 5s;",
+                ]
+            else:
+                lines.append("proxy_next_upstream off;")
             lines += proxy_directives + ["}"]
+            if discovery:
+                lines.append("location @no_web { return 503; }")
         else:
+            lines.append("proxy_next_upstream off;")
             allowed_workers = []
             if not dynamic:
                 allowed_workers = [
@@ -279,6 +320,7 @@ def render(settings, targets, root, bundle, images, gid, *, check_only=False):
                     (app / "desktop-clients").mkdir(exist_ok=True)
                     volumes.append(f"{root}/desktop-clients:{clients}:ro")
                     env.update(
+                        MOSSWORK_NODE_ID="web@" + settings["WEB_ENDPOINT"],
                         MOSSWORK_ENTERPRISE_RELEASE_SOURCE=clients,
                         MOSSWORK_DESKTOP_UPDATE_SOURCE="local",
                         MOSSWORK_CONTROL_URL="http://" + settings["CONTROL_ENDPOINT"],
@@ -487,6 +529,23 @@ def render(settings, targets, root, bundle, images, gid, *, check_only=False):
             )
             service.update(entrypoint=["nginx"], command=["-g", "daemon off;"])
             volumes.append(f"{folder}/nginx:/etc/nginx/conf.d:ro")
+            if settings.get("WEB_DISCOVERY") == "auto":
+                mount("edge_key", "edge_key", "EDGE_KEY_FILE")
+                env["EDGE_CONTROL"] = settings["CONTROL_ENDPOINT"]
+                reserved = [settings["CONTROL_ENDPOINT"], settings.get("IM_ENDPOINT", "")]
+                for key in ("PUBLIC_URL", "CONTROL_URL"):
+                    origin = urlsplit(settings[key])
+                    reserved.append(
+                        f"{origin.hostname}:{origin.port or (443 if origin.scheme == 'https' else 80)}"
+                    )
+                env["EDGE_RESERVED"] = ",".join(reserved)
+                volumes += [
+                    f"{bundle}/compose/edge-sync:/usr/local/bin/edge-sync:ro",
+                    f"{folder}/discovery:/run/moss-edge",
+                ]
+                service["healthcheck"] = health_command(
+                    ["CMD-SHELL", "/usr/local/bin/edge-sync && nginx -t"]
+                )
             tls = STATE / "tls"
             if tls.exists():
                 volumes.append(f"{os.environ['HOST_SITE']}/tls:/tls:ro")

@@ -611,7 +611,9 @@ class ExecutionService:
     async def close(self, *, grace: float = 10) -> None:
         self._accepting = False
         with suppress(Exception):
-            if self.node_channel is not None:
+            if self.role == "web":
+                await self.io.run(self.repo.stop_web, self.node, self.incarnation)
+            elif self.node_channel is not None:
                 await self.node_channel.request("drain")
             else:
                 await self.io.run(self.repo.drain, self.node, self.incarnation)

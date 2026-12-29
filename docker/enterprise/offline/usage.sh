@@ -5,9 +5,12 @@ offline_help() {
   echo "moss-server 多角色离线部署 · $action"
   case "$action" in
     start)
-      echo '用法  sudo ./start.sh [--role worker] [--install-dir 目录]'
+      echo '用法  sudo ./start.sh [--role worker|edge] [--install-dir 目录]'
       echo '新站先用 sudo ./init.sh 从模板创建 config/site.env，编辑后启动。默认使用脚本所在目录。'
       echo '示例  sudo ./start.sh   或   sudo ./start.sh --role worker'
+      echo '更新 WEB_ENDPOINTS 后，在 Edge 机执行 sudo ./start.sh --role edge。'
+      echo '独立 Edge 省略 Web 地址即自动发现。同机部署时设置 WEB_DISCOVERY=auto。'
+      echo 'Web、通信和独立自动发现 Edge 首次缺少身份时，按提示申请对应角色加入码。'
       echo '首次加入远端 Worker 时，请在 Control 上执行 sudo ./deploy.sh join-code。'
       echo '仅在隐藏输入提示中填写加入码，已登记节点直接复用本机身份。';;
     init)
@@ -15,9 +18,10 @@ offline_help() {
       echo '可选。为本机生成配置模板，保留已有配置。编辑后执行 sudo ./start.sh。'
       echo '旧版分步初始化仍支持 --role 角色 --prepare-site 或 --migrate-only。';;
     join-code)
-      echo '用法  sudo ./deploy.sh join-code [--install-dir 目录]'
+      echo '用法  sudo ./deploy.sh join-code [--role worker|web|communication|edge] [--install-dir 目录]'
       echo '在运行 Control 的主机生成一次性加入码，30 分钟内有效。'
-      echo '执行机的 WORKER_JOIN_URL 应与显示的 Edge 接入地址相同。';;
+      echo '默认签发 Worker 码，WORKER_JOIN_URL 应与显示的 Edge 接入地址相同。'
+      echo '其他角色通过 CONTROL_ENDPOINT 直连 Control，每台新机单独申请。';;
     revoke-join-code)
       echo '用法  sudo ./deploy.sh revoke-join-code'
       echo '在 Control 主机按提示输入要撤销的未使用加入码。';;

@@ -19,6 +19,7 @@ from provisioning import (
     encode,
     material,
     normalize_worker,
+    web_endpoints,
 )
 from upgrade_host import legacy_config
 from worker_join import EnrollmentError, exchange, require
@@ -77,6 +78,8 @@ def effective_worker(settings, node, entry):
 def desired_quotas(settings, targets, materials, operator):
     expected = fields(legacy_config(settings, targets, list(materials.values())))
     actual = fields(operator.read_bytes())
+    if "edge" in targets and "WEB_ENDPOINTS" in actual:
+        web_endpoints({**settings, "WEB_ENDPOINTS": actual.pop("WEB_ENDPOINTS")})
     workers = settings["WORKERS"]
     nodes = [name for name in targets if name in workers]
     desired = {}
@@ -149,8 +152,23 @@ def apply(site, operator, live, *, validate_only=False):
     content = source.read_bytes()
     if source != issued:
         atomic(issued, content)
+    # Keep issued routes and Worker overrides intact when only reloading Edge.
+    if validate_only and effective.exists():
+        content = effective.read_bytes()
+    if "edge" in targets:
+        content = b"".join(
+            line
+            for line in content.splitlines(keepends=True)
+            if not line.startswith(b"WEB_ENDPOINTS=")
+        )
+        peers = fields(operator.read_bytes()).get("WEB_ENDPOINTS")
+        if peers:
+            validated = web_endpoints({**settings, "WEB_ENDPOINTS": peers})
+            content = (
+                content.rstrip(b"\n") + b"\nWEB_ENDPOINTS=" + ",".join(validated).encode() + b"\n"
+            )
     if validate_only:
-        if not effective.exists():
+        if not effective.exists() or effective.read_bytes() != content:
             atomic(effective, content)
         return
     overrides = {

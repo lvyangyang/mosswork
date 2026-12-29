@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from psycopg import AsyncConnection
+
 from octop.config import load_config
 from octop.infra.communication.bridge import CommunicationBridge
 from octop.infra.db.factory import open_database
@@ -250,6 +252,15 @@ class ControlProcess(ManagementProcess):
         )
         self._sweeper: asyncio.Task[None] | None = None
         self._scheduler: asyncio.Task[None] | None = None
+        self._control_lock: AsyncConnection[tuple[Any, ...]] | None = None
+
+    async def watch_lock(self) -> None:
+        """Fail the serving task group if the session holding the site lock dies."""
+        assert self._control_lock is not None
+        while True:
+            await asyncio.sleep(2)
+            async with asyncio.timeout(5):
+                await self._control_lock.execute("SELECT 1")
 
     async def _expire_leases(self) -> None:
         while True:
@@ -260,11 +271,31 @@ class ControlProcess(ManagementProcess):
             await asyncio.sleep(5)
 
     async def start(self) -> None:
+        if self._started:
+            return
+        # Session locks must never be returned to a connection pool. The scheduler
+        # has a separate lock, also used by older installations during upgrades.
+        lock = await AsyncConnection.connect(
+            self.config.database.postgresql_conninfo(),
+            autocommit=True,
+            connect_timeout=5,
+            application_name="mosswork-control",
+        )
+        try:
+            cursor = await lock.execute("SELECT pg_try_advisory_lock(724037)")
+            if await cursor.fetchone() != (True,):
+                raise RuntimeError("Another Control is already running for this database")
+            self._control_lock = lock
+            await self._start_services()
+        except BaseException:
+            await lock.close()
+            self._control_lock = None
+            raise
+
+    async def _start_services(self) -> None:
         from octop.infra.cron.control import ControlScheduler
         from octop.infra.market.packaged_skills import seed_startup_market
 
-        if self._started:
-            return
         if (
             await self.management_io.run(
                 self.services.settings_repo.get, "execution.placement_cutoff"
@@ -287,10 +318,15 @@ class ControlProcess(ManagementProcess):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
-        await self.employee_resources.drain()
-        await self.communication.stop()
-        await self.management_io.drain()
-        self.services.db.close()
+        try:
+            await self.employee_resources.drain()
+            await self.communication.stop()
+            await self.management_io.drain()
+            self.services.db.close()
+        finally:
+            if self._control_lock is not None:
+                await self._control_lock.close()
+                self._control_lock = None
 
 
 class WebProcess(ManagementProcess):

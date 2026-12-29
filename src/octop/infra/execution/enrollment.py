@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -19,6 +20,7 @@ from octop import __version__
 from octop.infra.db.repos.execution import ExecutionConflict, ExecutionRepo
 from octop.infra.execution.node_channel import authenticate_node
 from octop.infra.execution.profiles import worker_resources
+from octop.infra.execution.role_credentials import edge_key, seal_role
 from octop.infra.execution.runtime_grants import _private_key
 
 
@@ -45,16 +47,43 @@ def _control_site() -> str:
     return site
 
 
-def issue_code(repo: ExecutionRepo) -> dict[str, Any]:
+def _identity() -> str:
+    return Path(os.environ["MOSSWORK_IM_IDENTITY_KEY_FILE"]).read_text(encoding="utf-8")
+
+
+def issue_code(repo: ExecutionRepo, role: str = "worker") -> dict[str, Any]:
     site = _control_site()
     url = os.environ["MOSSWORK_WORKER_JOIN_URL"]
     code = secrets.token_urlsafe(32)
+    if role != "worker":
+        if role not in {"communication", "web", "edge"}:
+            raise ValueError("invalid_role")
+        sealed = seal_role(code, site, role, _identity())
+        expires = repo.issue_join_code(site, _digest(code), role=role, sealed=sealed)
+        return {"site": site, "role": role, "code": code, "expires_at": expires}
     expires = repo.issue_join_code(site, _digest(code))
     return {"site": site, "url": url, "code": code, "expires_at": expires}
 
 
 def revoke_code(repo: ExecutionRepo, code: str) -> None:
     repo.revoke_join_code(_control_site(), _digest(code))
+
+
+def claim_role(repo: ExecutionRepo, site: str, role: str, digest: str) -> str:
+    if site != _control_site() or role not in {"communication", "web", "edge"}:
+        raise ExecutionConflict("invalid_role_join_code")
+    return repo.claim_role_code(site, role, digest)
+
+
+def discover_webs(repo: ExecutionRepo, nonce: str, proof: str) -> dict[str, str]:
+    """Authenticate both directions on the private Control port, binding replies to one request."""
+    key = edge_key(_control_site(), _identity()).encode("ascii")
+    expected = hmac.digest(key, f"request:{nonce}".encode(), "sha256").hex()
+    if not hmac.compare_digest(expected, proof):
+        raise ExecutionConflict("invalid_edge_credential")
+    peers = ",".join(repo.ready_web_addresses())
+    signature = hmac.digest(key, f"response:{nonce}:{peers}".encode(), "sha256").hex()
+    return {"peers": peers, "signature": signature}
 
 
 def remove_worker(repo: ExecutionRepo, node: str) -> None:
@@ -132,7 +161,7 @@ def enroll(
         "site": site,
         "node": node,
         "public": public,
-        "identity": Path(os.environ["MOSSWORK_IM_IDENTITY_KEY_FILE"]).read_text(encoding="utf-8"),
+        "identity": _identity(),
         "im_endpoint": urlsplit(os.environ["MOSSWORK_IM_URL"]).netloc,
         "public_url": os.environ["MOSSWORK_COMPANY_URL"],
     }

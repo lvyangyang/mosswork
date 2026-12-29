@@ -186,9 +186,9 @@ async def test_role_templates_and_avatar_through_web(employee_site):
 async def test_team_and_admin_status_use_placed_worker(
     env_admin_alice, monkeypatch, signing_key, tmp_path
 ):
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    from octop.infra.execution.service import ExecutionService
     from octop.infra.execution.shards import RuntimeShards
     from tests.unit.agents.test_team_service import _PathWorkspace
 
@@ -200,13 +200,12 @@ async def test_team_and_admin_status_use_placed_worker(
     repo.enable_placements()
     node = next(n for n in nodes if n != repo.worker_for(owner))
     repo.register(node, "boot", "worker")
-    shards = RuntimeShards(
-        SimpleNamespace(
-            execution=SimpleNamespace(
-                repo=repo, node=node, incarnation="boot", node_channel=True, lease_lost=False
-            )
-        )
-    )
+    service = ExecutionService(repo, node=node, incarnation="boot", role="worker")
+    service.node_channel = AsyncMock()
+    monkeypatch.setattr(server, "execution", service)
+    shards = RuntimeShards(server)
+    await shards.refresh_configuration()
+    assert shards.plugins_current()
     monkeypatch.setattr(server, "runtime_shards", shards)
     registry = server.app_runtime.agent_registry
     monkeypatch.setattr(registry, "runtime_shards", shards)

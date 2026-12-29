@@ -51,20 +51,26 @@ def execution() -> None:
 
 
 @execution.command("join-code")
+@click.option(
+    "--role", type=click.Choice(["worker", "web", "communication", "edge"]), default="worker"
+)
 @click.option("--display", is_flag=True, help="显示可直接交给节点运维人员的加入信息。")
-def join_code(display: bool) -> None:
+def join_code(display: bool, role: str) -> None:
     """在动态站点 Control 本机签发一次性加入码。"""
     from octop.infra.execution.enrollment import issue_code
 
     with open_cli_services(migrate=False) as services:
         try:
-            result = issue_code(services.execution_repo)
+            result = issue_code(services.execution_repo, role)
         except ValueError as exc:
             raise _worker_error(exc) from exc
     if display:
         locale = resolve_cli_locale(migrate=False)
         click.echo(f"{tr('execution.worker.site_label', locale)}  {result['site']}")
-        click.echo(f"WORKER_JOIN_URL={result['url']}")
+        if role == "worker":
+            click.echo(f"WORKER_JOIN_URL={result['url']}")
+        else:
+            click.echo(f"ROLE={role}")
         click.echo(f"{tr('execution.worker.code_label', locale)}  {result['code']}")
     else:
         click.echo(json.dumps(result))
@@ -102,6 +108,22 @@ def remove_worker(node: str) -> None:
             retire(services.execution_repo, node)
         except ValueError as exc:
             raise _worker_error(exc) from exc
+    click.echo(json.dumps({"removed": node}))
+
+
+@execution.command("remove-web")
+@click.option("--node", required=True)
+@click.option("--incarnation", required=True)
+def remove_web(node: str, incarnation: str) -> None:
+    """从升级名单移除已停止的 Web 实例。"""
+    with open_cli_services(migrate=False) as services:
+        try:
+            services.execution_repo.remove_web(node, incarnation)
+        except ValueError as exc:
+            key = "worker.upgrade" if str(exc) == "web_upgrade_in_progress" else "web_not_stopped"
+            raise click.ClickException(
+                tr(f"execution.{key}", resolve_cli_locale(migrate=False))
+            ) from exc
     click.echo(json.dumps({"removed": node}))
 
 

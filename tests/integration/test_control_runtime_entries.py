@@ -315,6 +315,8 @@ async def test_refresh_published_expert_routes_to_source_and_denies_peer(env_adm
 async def test_shared_copy_uses_source_placement_and_reuses_employee_instance(
     env, monkeypatch, tmp_path
 ):
+    from octop.infra.agents.plugins.site import TARGET, synchronize
+
     client, server, admin = env
     employee = await create_user(client, admin, username="viewer", permissions=[])
     users = server.services.user_repo
@@ -327,6 +329,17 @@ async def test_shared_copy_uses_source_placement_and_reuses_employee_instance(
     for node in nodes:
         repo.register(node, "boot", "worker", capacity=4, sandbox_slots=4)
     source = "sharedcopy"
+    settings = server.services.settings_repo
+    for node in nodes:
+        synchronize(
+            settings,
+            server.plugin_manager,
+            server.paths.root,
+            settings.get(TARGET),
+            node=node,
+            incarnation="boot",
+            execution_repo=repo,
+        )
     employee_node = repo.worker_for(viewer)
     source_node = next(node for node in nodes if node != employee_node)
     server.services.agent_repo.create(
@@ -357,6 +370,7 @@ async def test_shared_copy_uses_source_placement_and_reuses_employee_instance(
         shards = RuntimeShards(server)
         monkeypatch.setattr(server, "runtime_shards", shards)
         monkeypatch.setattr(registry, "runtime_shards", shards)
+        await shards.refresh_configuration()
         response = await client.post(request.url.path, headers=request.headers)
         return httpx.Response(response.status_code, stream=httpx.ByteStream(response.content))
 

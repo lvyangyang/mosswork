@@ -46,6 +46,39 @@ def execution(tmp_path, execution_clock):
     pool.close()
 
 
+def test_web_restart_and_removal_are_generation_scoped(execution, execution_clock):
+    pool, repo, _ = execution
+    node = "web@10.0.1.158:18080"
+    repo.register(node, "first", "web")
+    with pytest.raises(ExecutionConflict, match="stop_unconfirmed"):
+        repo.register(node, "second", "web")
+    repo.stop_web(node, "first")
+    repo.register(node, "second", "web")
+    repo.stop_web(node, "first")
+    assert repo.node_ready(node, "second")
+    with pytest.raises(ExecutionConflict, match="web_not_stopped"):
+        repo.remove_web(node, "first")
+    execution_clock[0] += 31
+    repo.expire_nodes()
+    repo.register(node, "third", "web")
+    assert next(r for r in repo.node_overview() if r["node_id"] == node)["address"] == node[4:]
+    with pytest.raises(ExecutionConflict, match="stop_unconfirmed"):
+        repo.register("worker", "boot3", "worker")
+    repo.stop_web(node, "third")
+    with pool.transaction() as conn:
+        conn.execute("INSERT INTO settings(key,value) VALUES('execution.upgrade_batch','one')")
+    with pytest.raises(ExecutionConflict, match="web_upgrade"):
+        repo.remove_web(node, "third")
+    with pytest.raises(ExecutionConflict, match="web_upgrade"):
+        repo.register("web@10.0.1.29:18080", "new", "web")
+    with pool.transaction() as conn:
+        conn.execute("DELETE FROM settings WHERE key='execution.upgrade_batch'")
+    repo.remove_web(node, "third")
+    assert repo.node(node) is None
+    with pytest.raises(ExecutionConflict, match="web_not_stopped"):
+        repo.remove_web("worker", "boot1")
+
+
 def submit(repo, user, thread="one", key="request1", **kwargs):
     return repo.submit(
         user=user, agent="expert", thread=thread, operation="chat", key=key, request=kwargs

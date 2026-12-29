@@ -54,6 +54,50 @@ async def test_two_controls_only_one_schedules_and_survivor_takes_over(monkeypat
                     await task
 
 
+async def test_control_lock_excludes_second_process_and_detects_disconnect(tmp_path, monkeypatch):
+    import json
+    import secrets
+
+    from octop.infra.execution.roles import ControlProcess
+    from tests.integration.test_postgresql_control_plane import _reset_public_schema
+
+    url = os.environ["MOSSWORK_TEST_DATABASE_URL"]
+    monkeypatch.delenv("MOSSWORK_IM_URL", raising=False)
+    (tmp_path / "config.json").write_text(
+        json.dumps({"database": {"driver": "postgresql", "url": url}})
+    )
+    db = PostgresPool(url)
+    try:
+        _reset_public_schema(db)
+        run_migrations(db)
+        services = build_shared_services(db=db, config=MossworkConfig(), paths=PathLayout(tmp_path))
+        services.settings_repo.set("execution.mode", "distributed-v1")
+        for key in ("checkpoints_initialized", "sandbox_budget_initialized"):
+            services.settings_repo.set("execution." + key, "1")
+        services.execution_repo.enable_placements()
+        services.secret_repo.get_or_create("jwt", lambda: secrets.token_bytes(32))
+    finally:
+        db.close()
+    first, second = ControlProcess(tmp_path), ControlProcess(tmp_path)
+    try:
+        await first.start()
+        with pytest.raises(RuntimeError, match="Another Control"):
+            await second.start()
+        assert not second.database_bound
+        watch = asyncio.create_task(first.watch_lock())
+        await asyncio.sleep(0)
+        await first._control_lock.close()
+        import psycopg
+
+        with pytest.raises(psycopg.OperationalError):
+            await asyncio.wait_for(watch, 5)
+        await second.start()
+        assert second.database_bound
+    finally:
+        await first.stop()
+        await second.stop()
+
+
 async def test_pg_same_occurrence_claimed_only_by_instance_owner(tmp_path):
     from tests.integration.test_postgresql_control_plane import _reset_public_schema
 

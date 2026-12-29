@@ -39,6 +39,7 @@ def load_script(name):
 
 @pytest.fixture
 def site(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(OFFLINE))
     module = load_script("provisioning")
     module.STATE = tmp_path / "site"
     module.STATE.mkdir(mode=0o700)
@@ -244,9 +245,11 @@ def test_independent_listeners_and_material(site, monkeypatch, public, control):
         ("web", "WEB_ENDPOINT", 8088),
     ):
         assert services[role]["ports"] == [f"{config[key].split(':')[1]}:{internal}"]
-    for role in ("edge", NODE):
-        assert services[role]["network_mode"] == "host" and "ports" not in services[role]
     worker = config["WORKERS"][NODE]
+    assert services["edge"]["ports"] == ["8080:8080", "8091:8091"]
+    assert services[NODE]["ports"] == [f"{worker['port']}:{worker['port']}"]
+    for role in ("edge", NODE):
+        assert "network_mode" not in services[role]
     command = services[NODE]["command"]
     assert command[command.index("--host") + 1] == "0.0.0.0"
     assert (
@@ -386,7 +389,9 @@ def test_recipient_checks_before_use(site, monkeypatch):
     with pytest.raises(ValueError, match="configuration differs"):
         site.material({**config, "CONTROL_URL": "https://other.test"}, NODE)
     original = dest.read_bytes()
-    dest.write_bytes(original.replace(b'"slots":2', b'"slots":3'))
+    tampered = original.replace(b'"id":"worker-a"', b'"id":"worker-z"', 1)
+    assert tampered != original
+    dest.write_bytes(tampered)
     with pytest.raises(InvalidSignature):
         site.material(config, NODE)
     shutil.copyfile(outbox / "web.tar", dest)

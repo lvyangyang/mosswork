@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -32,8 +33,11 @@ from provisioning import (
     require,
     site_origin,
     validate_data_root,
+    web_endpoints,
     worker_ca,
 )
+
+from octop.infra.execution.role_credentials import edge_key, open_role, role_digest
 
 FIELDS = {
     "SITE_ID",
@@ -46,6 +50,8 @@ FIELDS = {
     "WORKER_JOIN_URL",
     "CONTROL_ENDPOINT",
     "WEB_ENDPOINT",
+    "WEB_ENDPOINTS",
+    "WEB_DISCOVERY",
     "IM_ENDPOINT",
     "WORKER_ID",
     "WORKER_IP",
@@ -123,12 +129,38 @@ def port(value, key):
 def addresses(fields, roles):
     result = {}
     app = private_ip(fields["APP_IP"]) if "APP_IP" in fields else None
+    if "WEB_DISCOVERY" in fields:
+        require(
+            "edge" in roles and fields["WEB_DISCOVERY"] == "auto",
+            "仅 Edge 可配置 WEB_DISCOVERY=auto",
+        )
+        require("WEB_ENDPOINTS" not in fields, "WEB_DISCOVERY 与 WEB_ENDPOINTS 不能同时设置")
+        require(
+            "web" in roles or "WEB_ENDPOINT" not in fields,
+            "独立 Edge 的 WEB_DISCOVERY 与 WEB_ENDPOINT 不能同时设置",
+        )
+        result["WEB_DISCOVERY"] = "auto"
+    if (
+        "edge" in roles
+        and "web" not in roles
+        and not ({"WEB_ENDPOINT", "WEB_ENDPOINTS"} & fields.keys())
+    ):
+        result["WEB_DISCOVERY"] = "auto"
+    if "WEB_ENDPOINTS" in fields:
+        require("edge" in roles, "WEB_ENDPOINTS 仅用于 Edge 所在主机")
+        result["WEB_ENDPOINTS"] = fields["WEB_ENDPOINTS"]
     for key, owner, clients, default in (
         ("CONTROL_ENDPOINT", "control", {"web", "edge"}, 18081),
         ("WEB_ENDPOINT", "web", {"edge"}, 18080),
         ("IM_ENDPOINT", "communication", {"control", "web"}, 8090),
     ):
         if owner not in roles and not clients.intersection(roles):
+            continue
+        if (
+            key == "WEB_ENDPOINT"
+            and "web" not in roles
+            and ("WEB_ENDPOINTS" in fields or "WEB_DISCOVERY" in result)
+        ):
             continue
         if owner in roles and app:
             result[key] = endpoint(fields.get(key, f"{app}:{default}"))
@@ -166,6 +198,8 @@ def addresses(fields, roles):
             result.update(CONTROL_URL=result[key], EDGE_IP=host)
     if "PUBLIC_URL" in result and "CONTROL_URL" in result:
         require(result["PUBLIC_URL"] != result["CONTROL_URL"], "PUBLIC_URL 与 WORKER_JOIN_URL 冲突")
+    if "WEB_ENDPOINTS" in result:
+        result["WEB_ENDPOINTS"] = ",".join(web_endpoints(result))
     return result
 
 
@@ -252,7 +286,7 @@ def ensure_tls(site, settings, roles, existing, issued):
     tls = site / "tls"
     control = urlsplit(settings["CONTROL_URL"])
     parts = [tls / name for name in ("control-ca.pem", "control-cert.pem", "control-key.pem")]
-    auto = not existing and set(ROLES[1:]) <= set(roles)
+    auto = not existing and "control" in roles
     if issued and not all(
         path.is_file()
         and not path.is_symlink()
@@ -323,7 +357,39 @@ def ensure_tls(site, settings, roles, existing, issued):
     return issued
 
 
-def prepare(site, host):
+class JoinRequired(ValueError):
+    def __init__(self, role):
+        self.role = role
+        self.start_pg = False
+        super().__init__(f"请向 Control 申请 {role} 加入码")
+
+
+def claim_material(fields, role, code):
+    import httpx
+    from cryptography.fernet import InvalidToken
+
+    require(
+        fields.get("CONTROL_ENDPOINT"), "请设置 CONTROL_ENDPOINT 领取身份或准备 secrets/im-identity"
+    )
+    address = endpoint(fields["CONTROL_ENDPOINT"])
+    if not code:
+        raise JoinRequired(role)
+    try:
+        site = fields["SITE_ID"]
+        with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
+            result = client.post(
+                f"http://{address}/_cluster/roles/join",
+                json={"site": site, "role": role, "digest": role_digest(code)},
+            )
+            result.raise_for_status()
+            return open_role(code, site, role, result.json()["sealed"])
+    except (httpx.HTTPError, InvalidToken, KeyError, TypeError, ValueError):
+        raise ValueError(
+            "领取身份失败，请核对站点、Control 地址和角色，必要时重新申请加入码"
+        ) from None
+
+
+def prepare(site, host, code=""):
     env = site / ".env"
     require(
         not any((site / item).exists() for item in ("authority.json", "site.env", ".site-dir"))
@@ -429,15 +495,48 @@ def prepare(site, host):
     pin = site / "site.fingerprint"
     require(not prior or pin.is_file(), "缺少原站点指纹，请恢复备份")
     require(not pin.exists() or pin.read_text().strip() == saved["volume_id"], "原站点指纹不匹配")
+    # The remote Control needs this database before it can issue the first code.
+    pending = saved.get("pending_role")
+    if pending:
+        for name in ("installed.json", "pending-render.json"):
+            path = site / name
+            require(
+                not path.exists() or json.loads(path.read_bytes()) == ["pg"],
+                "请核对首次启动的 PG 记录和原有身份",
+            )
+    try:
+        prepare_identity(site, fields, settings, roles, prior, saved, code)
+    except JoinRequired as exc:
+        if "pg" in roles and (not prior or pending == exc.role):
+            saved["pending_role"] = exc.role
+            save_local(site, settings, workers, saved)
+            exc.start_pg = True
+        raise
+    saved.pop("pending_role", None)
+    issued = ensure_tls(site, settings, roles, prior, issued)
+    if issued:
+        saved["auto_tls"] = issued
+    else:
+        saved.pop("auto_tls", None)
+    save_local(site, settings, workers, saved)
+
+
+def prepare_identity(site, fields, settings, roles, prior, saved, code):
     fixed = {"control", "web", "communication"}
     if fixed.intersection(roles):
         material = site / "secrets/im-identity"
+        require(not material.is_symlink(), "通信身份文件不能使用软链接")
         if not material.exists():
+            role = "communication" if "communication" in roles else "web"
             require(
-                not prior and fixed <= set(roles),
-                "请通过保密渠道在本机准备共享的 secrets/im-identity",
+                "identity" not in saved and (not prior or saved.get("pending_role") == role),
+                "请恢复原 secrets/im-identity",
             )
-            atomic(material, secrets.token_hex(32).encode())
+            if "control" in roles:
+                value = secrets.token_hex(32)
+            else:
+                value = claim_material(fields, role, code)
+            atomic(material, value.encode())
         require(
             not material.is_symlink() and not stat.S_IMODE(material.stat().st_mode) & 0o077,
             "请限制 secrets/im-identity 权限为 0600",
@@ -448,13 +547,13 @@ def prepare(site, host):
             "通信身份无效或已变更，请核对 secrets/im-identity",
         )
         saved["identity"] = value
-    issued = ensure_tls(site, settings, roles, prior, issued)
-    if issued:
-        saved["auto_tls"] = issued
-    else:
-        saved.pop("auto_tls", None)
-    atomic(store, encode(saved))
-    atomic(pin, (saved["volume_id"] + "\n").encode())
+    if settings.get("WEB_DISCOVERY") and "identity" not in saved and not saved.get("edge_key"):
+        saved["edge_key"] = claim_material(fields, "edge", code)
+
+
+def save_local(site, settings, workers, saved):
+    atomic(site / "secrets/local.json", encode(saved))
+    atomic(site / "site.fingerprint", (saved["volume_id"] + "\n").encode())
     settings["WORKERS"] = "'" + encode(workers).decode() + "'"
     atomic(site / ".env", "".join(f"{key}={value}\n" for key, value in settings.items()).encode())
 
@@ -480,6 +579,8 @@ def local_material(site, settings, target):
         result["communication_pg"] = data["communication_pg"]
     if target in ("control", "web", "communication"):
         result["identity"] = data["identity"]
+    if target == "edge" and settings.get("WEB_DISCOVERY"):
+        result["edge_key"] = data.get("edge_key") or edge_key(settings["SITE_ID"], data["identity"])
     if target == "control":
         result.update(key=data["key"], admin=data["admin"], registry={})
     if target == "communication":
@@ -508,6 +609,13 @@ def local_material(site, settings, target):
 
 if __name__ == "__main__":
     try:
-        prepare(STATE, os.environ["HOST_SITE"])
+        prepare(
+            STATE,
+            os.environ["HOST_SITE"],
+            sys.stdin.readline().strip() if "--join" in sys.argv else "",
+        )
+    except JoinRequired as exc:
+        status = {"web": 41, "communication": 42, "edge": 43}[exc.role]
+        raise SystemExit(status + (10 if exc.start_pg else 0)) from None
     except (KeyError, ValueError, OSError) as exc:
         raise SystemExit(f"请核对本机 config/site.env 和身份文件。{exc}") from None

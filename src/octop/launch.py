@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 import sys
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -113,8 +113,8 @@ async def run_foreground(
                 home, node=os.environ.get("MOSSWORK_NODE_ID") or "web-" + uuid.uuid4().hex
             )
         )
-        app = None
-        try:
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(process.stop)
             app = (
                 build_control_app(process)
                 if role == "control"
@@ -124,26 +124,32 @@ async def run_foreground(
                     control_url=os.environ.get("MOSSWORK_CONTROL_URL"),
                 )
             )
+            if role == "web":
+                cleanup.push_async_callback(app.state.runtime_client.aclose)
+                # Uvicorn re-raises SIGTERM after ASGI shutdown. Release the Web
+                # lease before that signal can bypass the outer context manager.
+                app.router.add_event_handler("shutdown", cleanup.aclose)
             await process.start()
-            await _serve(
-                uvicorn.Server(
-                    uvicorn.Config(
-                        app,
-                        host=host or process.config.bind_host,
-                        port=port or process.config.port,
-                        log_level=log_level or process.config.log_level,
-                        ssl_certfile=ssl_certfile,
-                        ssl_keyfile=ssl_keyfile,
-                        ws_max_size=1024 * 1024,
-                        ws_max_queue=16,
-                        limit_concurrency=256,
-                    )
+            http_server = uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    host=host or process.config.bind_host,
+                    port=port or process.config.port,
+                    log_level=log_level or process.config.log_level,
+                    ssl_certfile=ssl_certfile,
+                    ssl_keyfile=ssl_keyfile,
+                    ws_max_size=1024 * 1024,
+                    ws_max_queue=16,
+                    limit_concurrency=256,
                 )
             )
-        finally:
-            if app is not None and role == "web":
-                await app.state.runtime_client.aclose()
-            await process.stop()
+            if isinstance(process, ControlProcess):
+                async with asyncio.TaskGroup() as tasks:
+                    watcher = tasks.create_task(process.watch_lock())
+                    await _serve(http_server)
+                    watcher.cancel()
+            else:
+                await _serve(http_server)
         return
 
     from octop.api.app import build_app

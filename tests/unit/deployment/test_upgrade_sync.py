@@ -440,6 +440,127 @@ def test_dynamic_empty_membership_and_communication_peer(
             assert row == (None if stage == "published" else ("night-1",))
 
 
+def test_pending_dynamic_worker_is_fenced_only_for_this_batch(sync, pair, monkeypatch, tmp_path):
+    from site_migration import Migration
+    from upgrade_host import check_worker_generations
+
+    from octop.config import MossworkConfig
+    from octop.infra.db.migrate import run_migrations
+    from octop.infra.db.pool import PostgresPool
+    from octop.infra.db.repos.execution import ExecutionConflict
+    from octop.infra.db.services import build_shared_services
+    from octop.infra.utils.paths import PathLayout
+
+    monkeypatch.setenv("MOSSWORK_LOCAL_SITE", "office")
+    monkeypatch.setenv("MOSSWORK_DYNAMIC_WORKERS", "1")
+    with psycopg.connect(pair[0]) as conn:
+        conn.execute("DROP TABLE settings")
+    with closing(PostgresPool(pair[0])) as db:
+        run_migrations(db)
+        services = build_shared_services(db=db, paths=PathLayout(tmp_path), config=MossworkConfig())
+        repo = services.execution_repo
+        repo.initialize_dynamic_workers("office")
+        repo.enable_placements()
+        limits = {
+            "sandbox_slots": 1,
+            "tasks_per_sandbox": 1,
+            "sandbox_memory": 256 * 1024**2,
+            "sandbox_nano_cpus": 1_000_000_000,
+            "sandbox_pids_limit": 128,
+        }
+        repo.issue_join_code("office", "a" * 64)
+        repo.enroll_worker(
+            "office",
+            "pending",
+            "http://10.0.0.7:8088",
+            limits,
+            "b" * 64,
+            request_id="first",
+            code_digest="a" * 64,
+        )
+        topology = repo.topology()
+        with psycopg.connect(pair[0]) as conn:
+            assert check_worker_generations(conn, topology, dynamic_site="office") == ["pending"]
+            conn.execute("""INSERT INTO execution_runs(run_id,user_id,agent_id,thread_id,operation,
+                         request_key,request_json,state,node_id,created_at,updated_at)
+                         VALUES ('old',1,'one','thread','chat','key','{}','completed','pending',0,0)""")
+            with pytest.raises(ValueError, match="pending"):
+                check_worker_generations(conn, topology, dynamic_site="office")
+            conn.rollback()
+        control = "control,communication,pg"
+        assert sync.main(args("joined", control, workers="pending")) == 75
+        assert sync.main(args("abort", control, workers="pending")) == 0
+        assert services.settings_repo.get("execution.quarantine.pending") is None
+        for stage in sync.STAGES:
+            command = args(stage, control, workers="pending", batch="next")
+            assert sync.main(command) == 75
+            if stage == "joined":
+                with pytest.raises(ExecutionConflict, match="executor_fenced"):
+                    repo.register("pending", "first", "worker", dynamic=True, container_id="new")
+                for dynamic in ("1", ""):
+                    with monkeypatch.context() as importer:
+                        importer.setenv("MOSSWORK_DYNAMIC_WORKERS", dynamic)
+                        migration = Migration(services, "office", "a" * 64, backup_id="next")
+                        assert migration.workers == [] and migration.topology == topology
+                with pytest.raises(ValueError, match="待首次启动"):
+                    sync.main(args(stage, "pending", workers="pending", batch="next"))
+            assert sync.main(args(stage, "web", workers="pending", batch="next")) == 75
+            assert sync.main(command) == 0
+        assert repo.topology() == topology
+        assert repo.accepts_worker("pending", "b" * 64)
+        repo.register("pending", "first", "worker", dynamic=True, container_id="new")
+        repo.heartbeat("pending", "first")
+        assert repo.nodes()[0]["state"] == "ready"
+
+
+def test_postgres_web_discovery_filters_by_lease_and_role(pair):
+    from octop.infra.db.pool import PostgresPool
+    from octop.infra.db.repos.execution import ExecutionRepo
+
+    with psycopg.connect(pair[0]) as conn:
+        conn.execute(
+            "CREATE TABLE execution_nodes(node_id TEXT,role TEXT,state TEXT,lease_until BIGINT)"
+        )
+        conn.execute("""INSERT INTO execution_nodes VALUES
+            ('web@10.1.1.1:8088','web','ready',4102444800),
+            ('web@10.1.1.2:8088','web','stopped',4102444800),
+            ('web@10.1.1.3:8088','web','ready',1),
+            ('web-old','web','ready',4102444800),
+            ('worker-a','worker','ready',4102444800)""")
+    with closing(PostgresPool(pair[0])) as pool:
+        assert ExecutionRepo(pool).ready_web_addresses() == ["10.1.1.1:8088"]
+
+
+def test_each_web_must_arrive_even_after_shutdown(sync, pair, monkeypatch):
+    monkeypatch.setenv("MOSSWORK_LOCAL_SITE", "office")
+    monkeypatch.setenv("MOSSWORK_DYNAMIC_WORKERS", "1")
+    with psycopg.connect(pair[0]) as conn:
+        conn.execute("CREATE TABLE execution_control(id INTEGER PRIMARY KEY)")
+        conn.execute("INSERT INTO execution_control VALUES(1)")
+        conn.execute("CREATE UNIQUE INDEX setting_key ON settings(key)")
+        conn.execute("CREATE TABLE execution_nodes(node_id TEXT,role TEXT)")
+        conn.execute("""INSERT INTO execution_nodes VALUES
+            ('web-old','web'),('web@10.0.1.1:80','web'),('web@10.0.1.2:80','web')""")
+    for stage in sync.STAGES:
+        control = args(stage, "control,pg,worker-a,worker-b")
+        web_a = args(stage, "web", **{"web-endpoint": "10.0.1.1:80"})
+        web_b = args(stage, "web", **{"web-endpoint": "10.0.1.2:80"})
+        communication = args(stage, "communication", **{"pg-mode": "coordinated"})
+        assert sync.main(control) == 75
+        assert sync.main(communication) == 75
+        assert sync.main(web_a) == 75
+        assert sync.main(web_a) == 75
+        assert sync.main(control) == 75
+        with pytest.raises(ValueError, match="WEB_ENDPOINT"):
+            sync.main(args(stage, "web", **{"web-endpoint": "10.0.1.3:80"}))
+        assert sync.main(web_b) == 75
+        assert sync.main(control) == 0
+        assert sync.main(web_a) == sync.main(web_b) == sync.main(communication) == 0
+        if stage == "drained":
+            with psycopg.connect(pair[0]) as conn:
+                conn.execute("DELETE FROM execution_nodes")
+
+
 def test_simultaneous_hosts_and_resume(sync: Any, pair: tuple[str, str]) -> None:
     hosts = ["pg,communication,web,edge", "worker-a,worker-b", "control"]
     assert sync.main(args("joined", "worker-a")) == 75

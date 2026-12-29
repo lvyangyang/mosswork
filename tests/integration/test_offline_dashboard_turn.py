@@ -131,9 +131,16 @@ async def test_completed_text_has_one_standard_history_turn_per_request(
     processor = server.app_runtime.gateway.processor
     monkeypatch.setattr(server.app_runtime.agent_registry, "execution", processor.execution)
     monkeypatch.setattr(
-        processor.hitl_coordinator,
-        "resolve_ask_pending",
-        lambda *args, **kwargs: SimpleNamespace(thread_id="second"),
+        processor.hitl_coordinator._store,
+        "list_pending_for_session",
+        lambda *args, **kwargs: [
+            SimpleNamespace(
+                thread_id="second",
+                resume_thread_id=None,
+                user_id=owner,
+                action_requests=[{"name": "ask_user_question"}],
+            )
+        ],
     )
     calls = []
 

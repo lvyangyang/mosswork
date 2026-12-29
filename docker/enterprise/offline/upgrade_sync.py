@@ -38,6 +38,10 @@ BATCH_CONFLICT = (
 )
 
 
+def pending_fence(batch: str) -> str:
+    return json.dumps({"pending_worker_upgrade": batch})
+
+
 def database_url(key: str) -> str:
     value = os.getenv(key)
     path = os.getenv(key + "_FILE")
@@ -164,6 +168,7 @@ class Upgrade:
         if roles - expected - {"communication"}:
             raise ValueError("unexpected role for this topology")
         self.expected = expected | {"communication"}
+        self.web_node = "web@" + args.web_endpoint if "web" in roles else None
         self.control = "control" in roles
         self.communication_only = roles == {"communication"} and args.pg_mode == "coordinated"
         self.phase = 0 if args.stage in CLEANUP else STAGES.index(args.stage) + 1
@@ -180,6 +185,42 @@ class Upgrade:
             self.members[True] = roles & expected
         if self.control or "communication" in roles:
             self.members[False] = roles & {"communication"}
+
+    def _roster(self, spec: dict[str, Any]) -> None:
+        pending = spec.get("pending_workers", [])
+        if pending:
+            if not set(pending) <= set(spec["workers"]) or self.members.get(True, set()) & set(
+                pending
+            ):
+                raise ValueError("待首次启动的 Worker 不能作为已部署节点参与本批次")
+            self.spec.setdefault("pending_workers", pending)
+            self.expected.difference_update(pending)
+        # Control freezes the business database roster once. Do not recalculate
+        # it after shutdown or when a legacy Web starts its first named process.
+        if "webs" not in spec:
+            return
+        webs = spec["webs"]
+        if not webs or not all(node.startswith("web@") for node in webs):
+            raise ValueError("invalid Web upgrade roster")
+        if self.web_node and self.web_node not in webs:
+            raise ValueError("WEB_ENDPOINT 与升级批次登记的 Web 实例不匹配")
+        self.spec.setdefault("webs", webs)
+        self.expected.discard("web")
+        self.expected.update(webs)
+        if self.web_node:
+            self.members[True].discard("web")
+            self.members[True].add(self.web_node)
+
+    def _unfreeze(self, conn: Any) -> None:
+        for node in self.spec.get("pending_workers", []):
+            conn.execute(
+                "DELETE FROM settings WHERE key=%s AND value=%s",
+                ("execution.quarantine." + node, pending_fence(self.batch)),
+            )
+        conn.execute(
+            "DELETE FROM settings WHERE key='execution.upgrade_batch' AND value=%s",
+            (self.batch,),
+        )
 
     def cancel(self, action: str) -> None:
         """Release only this batch. Keep a tombstone to stop late polling peers."""
@@ -206,6 +247,7 @@ class Upgrade:
                     ).fetchone()
                 if row:
                     spec, released = row
+                    self._roster(spec)
                     if self.communication_only:
                         self.spec.update(workers=spec["workers"], mode=spec["mode"])
                     if spec != self.spec:
@@ -247,10 +289,7 @@ class Upgrade:
                     if frozen:
                         if frozen != (self.batch,) or not self.control:
                             raise ValueError("请先在 Control 主机核对并清理原批次")
-                        conn.execute(
-                            "DELETE FROM settings WHERE key='execution.upgrade_batch' AND value=%s",
-                            (self.batch,),
-                        )
+                        self._unfreeze(conn)
 
     def _arrive(self, conn: Any, business: bool) -> tuple[int, dict[str, int], list[str]] | None:
         conn.execute("SET LOCAL lock_timeout='5s'")
@@ -287,6 +326,36 @@ class Upgrade:
                 raise ValueError(BATCH_CONFLICT)
             if not self.control:
                 return None
+            if (
+                business
+                and conn.execute("SELECT to_regclass('public.execution_nodes')").fetchone()[0]
+            ):
+                webs = conn.execute(
+                    "SELECT node_id FROM execution_nodes WHERE role='web' "
+                    "AND node_id LIKE 'web@%' ORDER BY node_id"
+                ).fetchall()
+                if webs:
+                    self._roster({"webs": [node for (node,) in webs]})
+                if freeze and conn.execute(
+                    "SELECT value FROM settings WHERE key='execution.dynamic_site'"
+                ).fetchone() == (self.spec["site"],):
+                    from upgrade_host import check_worker_generations
+
+                    # Registration takes the same execution_control lock. Fence
+                    # first starts before any participant is allowed to drain.
+                    topology = conn.execute(
+                        "SELECT value FROM settings WHERE key='execution.workers'"
+                    ).fetchone()[0]
+                    pending = check_worker_generations(
+                        conn, json.loads(topology), dynamic_site=self.spec["site"]
+                    )
+                    if pending:
+                        self._roster({**self.spec, "pending_workers": pending})
+                        for node in pending:
+                            conn.execute(
+                                "INSERT INTO settings(key,value) VALUES(%s,%s)",
+                                ("execution.quarantine." + node, pending_fence(self.batch)),
+                            )
             conn.execute(
                 "INSERT INTO public.moss_offline_upgrade_sync(batch,spec) VALUES(%s,%s)",
                 (self.batch, Jsonb(self.spec)),
@@ -294,6 +363,7 @@ class Upgrade:
             released, arrivals, waiting = 0, {}, []
         else:
             _, spec, released, arrivals, waiting = row
+            self._roster(spec)
             if released < 0:
                 raise ValueError("此批次已中止，请清理本机进度，重试时指定新的 --backup-id")
             # The communication host has no business database credentials.
@@ -359,10 +429,7 @@ class Upgrade:
                     expected = expected - {"pg"}
             missing = sorted(r for r in expected if arrivals.get(r, 0) < self.phase)
             if not missing and self.phase == len(STAGES) and os.getenv("MOSSWORK_DYNAMIC_WORKERS"):
-                next(iter(state)).execute(
-                    "DELETE FROM settings WHERE key='execution.upgrade_batch' AND value=%s",
-                    (self.batch,),
-                )
+                self._unfreeze(next(iter(state)))
             for conn, (released, waiting) in state.items():
                 if released < self.phase and (not missing or waiting != missing):
                     conn.execute(
@@ -379,6 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     for key in ("site", "batch", "bundle", "source", "roles", "workers"):
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--pg-mode", required=True, choices=("issued", "customer", "coordinated"))
+    parser.add_argument("--web-endpoint", default="")
     parser.add_argument("--timeout", type=int, default=3600)
     args = parser.parse_args(argv)
     upgrade = Upgrade(args)

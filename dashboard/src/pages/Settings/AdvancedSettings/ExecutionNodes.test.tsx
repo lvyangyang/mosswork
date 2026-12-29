@@ -78,6 +78,27 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it("lists named Web instances separately even without any Worker", async () => {
+  vi.mocked(request).mockResolvedValueOnce({
+    nodes: [
+      { ...worker, role: "web", state: "ready", node_id: "web@10.0.1.5:8090" },
+      {
+        ...worker,
+        role: "web",
+        node_id: "web-old",
+        address: null,
+        incarnation: "retired",
+      },
+    ],
+  });
+  openTab();
+  expect(await screen.findByText("Web nodes")).toBeInTheDocument();
+  expect(screen.getByText(worker.address)).toBeInTheDocument();
+  expect(screen.getByText(worker.incarnation)).toBeInTheDocument();
+  expect(screen.queryByText("retired")).not.toBeInTheDocument();
+  expect(screen.getByText("No worker nodes registered.")).toBeInTheDocument();
+});
+
 it("drills down from the admin tab using three scoped reads", async () => {
   const run = {
     run_id: "run +8",
