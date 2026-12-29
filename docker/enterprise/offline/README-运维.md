@@ -1,6 +1,6 @@
 # moss-server 多角色离线部署操作手册
 
-**新站在每台主机解压同一份包，从模板创建并编辑本机 `config/site.env`，执行 `sudo ./start.sh`。** 包内只带模板，不会覆盖已有配置。远端 Worker 首次启动时需要输入一次性加入码。
+**新站在每台主机解压同一份包，从模板创建并编辑本机 `config/site.env`，执行 `sudo ./start.sh`。** 包内只带模板，不会覆盖已有配置。远端 Worker 和需要领取身份的分机角色在首次启动时按提示输入一次性加入码。
 
 **验证范围。** 三机分角色首装、增加 Worker、单机内置和外部库、单机旧站升级已有实机记录。三机隔离演练覆盖了等待中止、跨批次清理和双库恢复。完整离线包的三机协同升级、带真实工作区卷的整站回退和全部角色组合仍需在隔离副本验证。
 
@@ -211,18 +211,42 @@ sudo ./status.sh
 | 角色 | 数据库 | 其他配置 |
 | --- | --- | --- |
 | `control` | 两库 | `CONTROL_ENDPOINT`、`IM_ENDPOINT`、`PUBLIC_URL`、`WORKER_JOIN_URL` |
-| `communication` | 通信库 | `IM_ENDPOINT` |
+| `communication` | 通信库 | `IM_ENDPOINT`，使用加入码时还需 `CONTROL_ENDPOINT` |
 | `web` | 业务库 | `WEB_ENDPOINT`、`CONTROL_ENDPOINT`、`IM_ENDPOINT`、`PUBLIC_URL` |
-| `edge` | 无 | `PUBLIC_URL`、`WORKER_JOIN_URL`、`WEB_ENDPOINT`、`CONTROL_ENDPOINT` |
+| `edge` | 无 | `PUBLIC_URL`、`WORKER_JOIN_URL`、`CONTROL_ENDPOINT`，手动分流时填写 Web 地址 |
 | `worker` | 业务库 | `WORKER_ID`、`WORKER_IP`、`WORKER_PORT`、`WORKER_JOIN_URL` |
 
 `*_ENDPOINT` 填实际私网 IPv4 和端口，如 `10.0.1.158:18081`。Control、Web、通信服务默认分别使用 18081、18080、8090。`APP_IP` 只推导本机服务地址，异机服务需显式填写对应端点。单独部署 Edge 时，其他使用入口的主机需按表填写完整 URL。独立 Worker 必须填写自己的 `WORKER_IP` 和 Edge 的 `WORKER_JOIN_URL`。
 
-Control、Web、Communication 分机时，先在相关机器的 `secrets/im-identity` 写入同一份至少 32 字符的随机密钥，权限设为 `0600`。三者同机时脚本自动生成。四个应用角色未全部同机且节点入口使用 HTTPS 时，提前在 Edge 准备匹配的 `tls/control-cert.pem` 和 `tls/control-key.pem`。员工入口使用 HTTPS 时还要准备 `tls/public-cert.pem` 和 `tls/public-key.pem`。
+### 首次领取身份
 
-数据库可用后，在 Control 机运行 `sudo ./start.sh` 发起迁移，随即在另一个终端启动独立通信机。若 PG 和通信同机，先启动该机，PG 就绪后立即启动 Control。通信机最多等待迁移 180 秒，超时后在迁移完成时重跑。Control 和通信就绪后再启动 Web、Edge 和 Worker。Worker 与 Control 同机时自动取码，仍需 Edge 可达。
+新站由 Control 在准备本机配置时生成 `secrets/im-identity`。独立 Web 或通信服务可以用一次性加入码领取，也可以在首次启动前安全预置同一份密钥（至少 32 字符，权限 `0600`）。已安装站点继续使用原密钥，丢失时请恢复原文件。数据库连接仍由各机管理员填写。
 
-### 多台 Web 共用一个入口
+先启动数据库和 Control。新机执行 `sudo ./start.sh`，缺少身份时按提示在 Control 主机选择以下一条命令。每台机器单独申请，在新机隐藏输入提示中粘贴加入码。后续启动复用本机身份。
+
+```bash
+sudo ./deploy.sh join-code --role web
+sudo ./deploy.sh join-code --role communication
+sudo ./deploy.sh join-code --role edge
+```
+
+每个码仅供指定站点和角色领取一次，30 分钟有效。未用的码可用 `sudo ./deploy.sh revoke-join-code` 撤销。若领取后写入失败，请重新申请。请勿把码写入配置、命令行或聊天记录。上述角色通过内网 `CONTROL_ENDPOINT` 直连 Control。只有单独启用自动发现且本机未部署 Web、Control、通信服务的 Edge 需要领取只读凭据。Worker 仍按第 6 节经 `WORKER_JOIN_URL` 接入。
+
+Edge 和 Control 同机时可以自动生成节点入口证书。分机且使用 HTTPS 时，提前在 Edge 准备匹配的 `tls/control-cert.pem` 和 `tls/control-key.pem`。员工入口使用 HTTPS 时还要准备 `tls/public-cert.pem` 和 `tls/public-key.pem`。
+
+若内置 PG 与需要领码的角色同机，先在这台机器上执行 `sudo ./start.sh`。脚本会先启动 PG，再等待输入加入码。此时去另一台机器启动 Control，申请对应的加入码后回到 PG 主机继续。中途退出可在原目录重跑，保留原有配置和身份文件。
+
+Control 和通信就绪后再启动独立 Web。Worker 与 Control 同机时自动取码，仍需 Edge 可达。通信机最多等待迁移 180 秒，超时后在迁移完成时重跑。
+
+### 自动发现 Web
+
+对于使用本机配置的站点，Edge 不运行 Web 时，省略 `WEB_ENDPOINT` 和 `WEB_ENDPOINTS` 即启用自动发现。Edge 与 Web 同机时，保留本机 `WEB_ENDPOINT`，增加 `WEB_DISCOVERY=auto`，删除手工列表 `WEB_ENDPOINTS`。在已有 Edge 上切换模式执行 `sudo ./start.sh --role edge`。同机单 Web 站点不启用自动发现时仍按原地址转发。
+
+例如 159 运行 PG，29 配置 `ROLES=communication,control,edge,worker` 并省略两个 Web 地址字段。先启动 159 和 29。158、160 分别设置 `ROLES=web`、本站业务库连接、相同的 `PUBLIC_URL`、`IM_ENDPOINT` 和 `CONTROL_ENDPOINT`，每台只填自己的 `WEB_ENDPOINT`。分别领取 Web 加入码后，确认两台都在「应用设置 → 执行节点」中就绪。无需再修改 29 的配置。
+
+Edge 约每 5 秒向 Control 获取一次就绪且租约有效的 Web 名单。地址变化时校验并重载 Nginx。尚无 Web 或有效名单为空时，员工入口返回 503，节点入口仍可使用。Control 暂时不可达时继续使用上次有效的名单，需要 Control 的业务仍会受影响。关停 Web 后等待名单刷新，异常停机时需要等待租约过期。永久移除节点和整站升级仍需核对登记名单。
+
+### 手动指定多台 Web
 
 原单体继续使用原安装器。单 Web 站点保留 `WEB_ENDPOINT` 即可。一个站点只运行一个 Control。第二个 Control 连接同一业务库时会拒绝启动。Control 中断时，即使 Web 进程存活，需要 Control 的请求也会失败。
 

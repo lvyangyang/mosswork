@@ -41,7 +41,13 @@ from octop.infra.execution.control_tasks import (
     transition_receipt,
     worker_claim,
 )
-from octop.infra.execution.enrollment import authorized_worker, dynamic_workers, enroll
+from octop.infra.execution.enrollment import (
+    authorized_worker,
+    claim_role,
+    discover_webs,
+    dynamic_workers,
+    enroll,
+)
 from octop.infra.execution.runtime_grants import issue_runtime_grant
 from octop.infra.execution.sandbox_usage import attach_samples
 from octop.infra.execution.service import ExecutionConflict
@@ -130,6 +136,17 @@ class RuntimeGrantResponse(BaseModel):
     token: str
     origin: str
     expires_at: int
+
+
+class RoleClaim(BaseModel):
+    site: str = Field(min_length=1, max_length=48)
+    role: Literal["web", "communication", "edge"]
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class EdgeDiscovery(BaseModel):
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    proof: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class WorkerConfiguration(BaseModel):
@@ -516,6 +533,33 @@ def build_control_app(server: Any) -> FastAPI:
         return dict(result)
 
     install_jwt_auth(app, server)
+
+    @app.post("/_cluster/roles/join", include_in_schema=False)
+    async def join_role(body: RoleClaim, response: Response) -> dict[str, str]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            sealed = await management_read(
+                server,
+                claim_role,
+                server.services.execution_repo,
+                body.site,
+                body.role,
+                body.digest,
+            )
+        except ExecutionConflict:
+            raise HTTPException(403, detail="role_enrollment_denied") from None
+        return {"sealed": sealed}
+
+    @app.post("/_cluster/edge/webs", include_in_schema=False)
+    async def list_web_peers(body: EdgeDiscovery, response: Response) -> dict[str, str]:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            peers: dict[str, str] = await management_read(
+                server, discover_webs, server.services.execution_repo, body.nonce, body.proof
+            )
+        except ExecutionConflict:
+            raise HTTPException(403, detail="edge_discovery_denied") from None
+        return peers
 
     async def apply_worker(
         body: WorkerConfiguration, response: Response, authorization: str

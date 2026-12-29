@@ -147,6 +147,7 @@ def test_package_contents_identity_and_failure_cleanup(tmp_path, fault):
         bundle = out / NAME.removesuffix(".tar.gz")
         checker = bundle / "compose/image-check"
         assert os.access(checker, os.X_OK)
+        assert os.access(bundle / "compose/edge-sync", os.X_OK)
         with checker.open("rb") as binary:
             header = binary.read(20)
         assert header.startswith(b"\x7fELF\x02\x01") and header[18:20] == b"\x3e\x00"
@@ -168,6 +169,7 @@ def test_package_contents_identity_and_failure_cleanup(tmp_path, fault):
             "compose/migrate_resources.py",
             "compose/site_migration.py",
             "compose/image-check",
+            "compose/edge-sync",
         ):
             assert f"  ./{required}\n" in sums
         template = (bundle / "config/site.env.example").read_text()

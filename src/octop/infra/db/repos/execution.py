@@ -445,7 +445,9 @@ class ExecutionRepo:
         if conn.execute("SELECT 1 FROM settings WHERE key='execution.upgrade_batch'").fetchone():
             raise ExecutionConflict("worker_upgrade_in_progress")
 
-    def issue_join_code(self, site: str, digest: str) -> int:
+    def issue_join_code(
+        self, site: str, digest: str, *, role: str = "worker", sealed: str = ""
+    ) -> int:
         with self._transaction(notify=False) as (conn, now):
             self._require_dynamic_site(conn, site)
             # A completed enrollment keeps its own retry proof, independent of code expiry.
@@ -457,9 +459,38 @@ class ExecutionRepo:
             expires = now + 1800
             conn.execute(
                 "INSERT INTO settings(key,value) VALUES(?,?)",
-                ("execution.join_code." + digest, wire({"site": site, "expires": expires})),
+                (
+                    "execution.join_code." + digest,
+                    wire({"site": site, "expires": expires, "role": role, "sealed": sealed}),
+                ),
             )
             return expires
+
+    def claim_role_code(self, site: str, role: str, digest: str) -> str:
+        with self._transaction(notify=False) as (conn, now):
+            self._require_dynamic_site(conn, site)
+            key = "execution.join_code." + digest
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            issued = json.loads(row[0]) if row else {}
+            if (
+                issued.get("site") != site
+                or issued.get("role") != role
+                or not issued.get("sealed")
+                or issued.get("revoked")
+                or issued["expires"] <= now
+            ):
+                raise ExecutionConflict("invalid_role_join_code")
+            conn.execute("DELETE FROM settings WHERE key=?", (key,))
+            return str(issued["sealed"])
+
+    def ready_web_addresses(self) -> list[str]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT node_id FROM execution_nodes WHERE role='web' AND state='ready' "
+                "AND lease_until>? AND node_id LIKE ? ORDER BY node_id",
+                (self._now(conn), "web@%"),
+            ).fetchall()
+            return [str(row[0]).removeprefix("web@") for row in rows]
 
     def revoke_join_code(self, site: str, digest: str) -> None:
         with self._transaction(notify=False) as (conn, now):
@@ -603,6 +634,7 @@ class ExecutionRepo:
                 if (
                     not request_id
                     or issued.get("site") != site
+                    or issued.get("role", "worker") != "worker"
                     or issued.get("used")
                     or issued.get("revoked")
                 ):

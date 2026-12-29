@@ -89,6 +89,55 @@ manage_enrollment
     assert "本机未部署 Control" in result.stderr
 
 
+@pytest.mark.parametrize("role,status", [("web", 41), ("communication", 42), ("edge", 43)])
+@pytest.mark.parametrize("with_pg", [False, True])
+def test_start_requests_role_code_after_database_bootstrap(tmp_path, role, status, with_pg):
+    roles = f"pg,{role}" if with_pg else role
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/site.env").write_text(f"ROLES={roles}\n")
+    (tmp_path / "deploy.sh").write_text(
+        '[[ $MOSS_DEPLOY_LOCK_HELD == 1 && $3 == --role ]] || exit 1\necho "$4" >> steps\n'
+    )
+    driver = r"""
+set -euo pipefail
+source "$1/local_start.sh"
+prefix=$PWD site=$PWD release=$PWD envfile=$PWD/.env requested_role='' version=test app=test
+preflight_status=$2
+die() { echo "$*" >&2; exit 1; }
+stage_release() { :; }
+prepare_images() { :; }
+running_snapshot() { echo ok; }
+write_record() { echo "$2" > "$1"; }
+docker() {
+  [[ $* != *test-code* ]] || exit 1
+  if [[ $* == *'--network none'* ]]; then
+    printf 'LOCAL_CONFIG=1\nSITE_ID=office\n' > .env
+    cat config/site.env >> .env
+    return "$preflight_status"
+  fi
+  [[ $* == *'-i --network host'* && $* == *' --join' ]]
+  read -r secret
+  [[ $secret == test-code ]]
+  echo join >> steps
+}
+start_from_config
+"""
+    result = subprocess.run(
+        ["bash", "-c", driver, "driver", OFFLINE, str(status + (10 if with_pg else 0))],
+        input="test-code\n",
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"join-code --role {role}" in result.stdout
+    assert "test-code" not in result.stdout + result.stderr
+    assert (tmp_path / "steps").read_text().splitlines() == (
+        ["pg", "join", roles] if with_pg else ["join", roles]
+    )
+
+
 def test_partial_install_rejects_new_version(tmp_path):
     (tmp_path / ".install-version").write_text("v0.0.19\n")
     (tmp_path / "pending-render.json").write_text('["pg"]')

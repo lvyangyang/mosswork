@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import secrets
 import time
@@ -22,6 +23,7 @@ from octop.infra.db.repos.execution import ExecutionConflict
 from octop.infra.errors import MossworkError
 from octop.infra.execution.enrollment import issue_code, remove_worker, revoke_code
 from octop.infra.execution.node_channel import NodeChannel
+from octop.infra.execution.role_credentials import edge_key, open_role, role_digest
 from octop.infra.execution.runtime_grants import GRANT_HEADER, verify_runtime_grant
 from octop.infra.execution.service import ExecutionService, public_frames
 
@@ -100,6 +102,89 @@ def worker_join(name="worker-a", ip="10.0.1.29"):
         "token": secrets.token_urlsafe(32),
         "resources": {"sandbox_slots": 2, "tasks_per_sandbox": 1, "sandbox_memory": "256m"},
     }
+
+
+@pytest.mark.parametrize("role", ["web", "communication", "edge"])
+async def test_actor_specific_single_use_join(dynamic_site, tmp_path, role):
+    api, _, _, repo = dynamic_site
+    identity = secrets.token_hex(32)
+    (tmp_path / "identity").write_text(identity)
+    issued = issue_code(repo, role)
+    code = issued["code"]
+    path = "/_cluster/roles/join"
+    request = {"site": "demo", "role": role, "digest": role_digest(code)}
+    with repo.db.connect() as conn:
+        record = conn.execute(
+            "SELECT value FROM settings WHERE key=?", ("execution.join_code." + request["digest"],)
+        ).fetchone()[0]
+        assert code not in record and identity not in record
+    for mismatch in ({"site": "other"}, {"role": "edge" if role == "web" else "web"}):
+        assert (await api.post(path, json=request | mismatch)).status_code == 403
+    denied = await api.post(
+        "/_cluster/worker/join", headers={"Authorization": "Bearer " + code}, json=worker_join()
+    )
+    assert denied.status_code == 403
+    replies = await asyncio.gather(*(api.post(path, json=request) for _ in range(2)))
+    assert sorted(reply.status_code for reply in replies) == [200, 403]
+    result = next(reply for reply in replies if reply.status_code == 200)
+    assert result.headers["cache-control"] == "no-store"
+    assert code not in result.text and identity not in result.text
+    material = open_role(code, "demo", role, result.json()["sealed"])
+    assert material == (edge_key("demo", identity) if role == "edge" else identity)
+    assert repo.topology() == {}
+
+
+async def test_role_code_revocation_expiry_and_upgrade(dynamic_site, monkeypatch):
+    api, _, _, repo = dynamic_site
+    role = "communication"
+    path = "/_cluster/roles/join"
+    for action in ("worker", "revoked", "upgrading", "expired"):
+        issued = issue_code(repo, "worker" if action == "worker" else role)
+        code = issued["code"]
+        if action == "revoked":
+            revoke_code(repo, code)
+        elif action == "expired":
+            monkeypatch.setattr(
+                type(repo), "_now", lambda self, conn, now=issued["expires_at"]: now
+            )
+        elif action == "upgrading":
+            with repo.db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO settings(key,value) VALUES('execution.upgrade_batch','busy')"
+                )
+        result = await api.post(
+            path, json={"site": "demo", "role": role, "digest": role_digest(code)}
+        )
+        assert result.status_code == 403 and "sealed" not in result.text, action
+        if action == "upgrading":
+            with repo.db.transaction() as conn:
+                conn.execute("DELETE FROM settings WHERE key='execution.upgrade_batch'")
+
+
+async def test_edge_list_only_includes_ready_web_leases(dynamic_site, tmp_path, monkeypatch):
+    api, _, _, repo = dynamic_site
+    key = edge_key("demo", (tmp_path / "identity").read_text()).encode()
+    path = "/_cluster/edge/webs"
+    nonce = secrets.token_hex(16)
+    proof = hmac.digest(key, f"request:{nonce}".encode(), "sha256").hex()
+    assert (await api.post(path, json={"nonce": nonce, "proof": "0" * 64})).status_code == 403
+
+    async def check(expected):
+        result = await api.post(path, json={"nonce": nonce, "proof": proof})
+        assert result.status_code == 200
+        assert result.json() == {
+            "peers": expected,
+            "signature": hmac.digest(key, f"response:{nonce}:{expected}".encode(), "sha256").hex(),
+        }
+
+    await check("")
+    for ip in (160, 158):
+        repo.register(f"web@10.0.1.{ip}:19184", "first", "web")
+    await check("10.0.1.158:19184,10.0.1.160:19184")
+    repo.stop_web("web@10.0.1.158:19184", "first")
+    await check("10.0.1.160:19184")
+    monkeypatch.setattr(type(repo), "_now", lambda self, conn: int(time.time()) + 120)
+    await check("")
 
 
 async def test_dynamic_site_empty_web_and_join(dynamic_site):

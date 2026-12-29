@@ -64,8 +64,12 @@ manage_enrollment() {
   project=$(sed -n 's/^SITE_ID=//p' "$envfile")
   case "$action" in
     join-code)
-      echo '请核对 Edge 节点接入地址；加入码限一次使用，30 分钟内有效。'
-      control_execution join-code --display;;
+      echo '请核对站点与接入角色。加入码限一次使用，30 分钟内有效。'
+      case ${requested_role:-worker} in
+        worker) control_execution join-code --display;;
+        web|communication|edge) control_execution join-code --role "$requested_role" --display;;
+        *) die '加入角色应为 worker、web、communication 或 edge。';;
+      esac;;
     revoke-join-code)
       read -rs -p '请输入要撤销的加入码：' code || die '请从标准输入提供加入码。'
       printf '\n'
@@ -170,9 +174,32 @@ start_from_config() {
       if [[ -n $running ]]; then live=1; fi
     fi
   fi
-  docker run --rm --pull never --network none --user 0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add CHOWN \
+  local -a configure=(--rm --pull never --user 0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add CHOWN
     -e HOST_SITE="$site" -e LIVE_WORKER="$live" -e PYTHONDONTWRITEBYTECODE=1 -v "$site:/site" -v "$release:/bundle:ro" \
-    --entrypoint python "$app" /bundle/compose/local_config.py
+    --entrypoint python "$app" /bundle/compose/local_config.py)
+  local join_role status
+  if docker run --network none "${configure[@]}"; then
+    :
+  else
+    status=$?
+    if (( status >= 51 && status <= 53 )); then
+      echo '本机提供站点数据库，先启动 PG。'
+      MOSS_DEPLOY_LOCK_HELD=1 bash "$release/deploy.sh" --install-dir "$prefix" --role pg
+      echo 'PG 已就绪，现在可在另一台主机启动 Control。'
+      status=$((status - 10))
+    fi
+    case $status in
+      41) join_role=web;;
+      42) join_role=communication;;
+      43) join_role=edge;;
+      *) return "$status";;
+    esac
+    echo "首次登记 ${join_role}，请在 Control 主机执行 sudo ./deploy.sh join-code --role ${join_role}。"
+    read -rs -p '请输入一次性加入码：' code || die '需要从标准输入提供加入码'
+    printf '\n'
+    printf '%s\n' "$code" | docker run -i --network host "${configure[@]}" --join
+    unset code
+  fi
   envfile=$(runtime_env_file "$site")
   grep -qsx 'LOCAL_CONFIG=1' "$envfile" || die '本机运行配置未生成，请检查 config/site.env。'
   project=$(sed -n 's/^SITE_ID=//p' "$envfile")

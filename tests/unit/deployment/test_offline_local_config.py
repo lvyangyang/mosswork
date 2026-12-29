@@ -222,6 +222,144 @@ def test_edge_multiple_webs_and_local_web_identity(host, tmp_path):
     assert "proxy_request_buffering off;" in nginx
 
 
+def test_control_without_web_bootstraps_identity_and_discovers_peers(host, tmp_path):
+    fields = (
+        "APP_IP=10.0.1.29\nWORKER_IP=10.0.1.29\nWORKER_ID=worker-a\n"
+        "WORKER_JOIN_URL=http://10.0.1.29:19181\n"
+        "CONTROL_ENDPOINT=10.0.1.29:19185\nIM_ENDPOINT=10.0.1.29:19183\n"
+        + REMOTE
+        + BUSINESS
+        + COMMUNICATION
+    )
+    roles = "communication,control,edge,worker"
+    settings, services = host(roles, fields, join=True)
+    assert "web" not in services and "WEB_ENDPOINT" not in settings
+    assert settings["WEB_DISCOVERY"] == "auto"
+    edge = services["edge"]
+    assert "edge-sync" in edge["healthcheck"]["test"][-1]
+    assert edge["environment"]["EDGE_CONTROL"] == "10.0.1.29:19185"
+    assert all("docker.sock" not in v and "im_identity" not in v for v in edge["volumes"])
+    identity = (tmp_path / "secrets/im-identity").read_text()
+    assert len(identity) >= 32
+    assert (tmp_path / "data/communication/secrets/identity").read_text() == identity
+    assert (tmp_path / "data/control/secrets/im_identity").read_text() == identity
+    edge_key = (tmp_path / "data/edge/secrets/edge_key").read_text()
+    assert identity != edge_key and edge_key not in json.dumps(services)
+    cache = tmp_path / "data/edge/discovery/peers.conf"
+    assert cache.read_text() == ""
+    cache.write_text("server 10.0.1.160:19184;\n")
+    host(roles, fields, join=True)
+    assert "10.0.1.160" in cache.read_text()
+    assert (tmp_path / "secrets/im-identity").read_text() == identity
+
+
+def test_discovery_is_opt_in_for_app_and_exclusive_with_manual_endpoints(host, tmp_path):
+    fields = "APP_IP=10.0.1.158\n" + REMOTE + BUSINESS + COMMUNICATION
+    settings, services = host("app", fields)
+    assert "WEB_DISCOVERY" not in settings
+    assert not services["edge"]["environment"].get("EDGE_KEY_FILE")
+    _, automatic = host("app", fields + "WEB_DISCOVERY=auto\n")
+    assert "EDGE_KEY_FILE" in automatic["edge"]["environment"]
+    assert automatic["web"]["environment"]["MOSSWORK_NODE_ID"] == "web@10.0.1.158:18080"
+    with pytest.raises(ValueError, match="WEB_DISCOVERY"):
+        host("app", fields + "WEB_DISCOVERY=auto\nWEB_ENDPOINTS=10.0.1.158:18080\n")
+    with pytest.raises(ValueError, match="WEB_DISCOVERY"):
+        host("app", fields + "WEB_DISCOVERY=on\n")
+    with pytest.raises(ValueError, match="WEB_DISCOVERY"):
+        host("edge", "WEB_DISCOVERY=auto\nWEB_ENDPOINT=10.0.1.158:18080\n")
+
+
+@pytest.mark.parametrize("role", ["web", "communication", "edge"])
+def test_split_roles_claim_once_and_reuse_local_material(host, tmp_path, monkeypatch, role):
+    import secrets
+
+    import httpx
+
+    from octop.infra.execution.role_credentials import edge_key, role_digest, seal_role
+
+    local = importlib.import_module("local_config")
+    identity, code = secrets.token_hex(32), secrets.token_urlsafe(32)
+    fields = (
+        "CONTROL_ENDPOINT=10.0.1.29:19185\nIM_ENDPOINT=10.0.1.29:19183\n"
+        "PUBLIC_URL=http://10.0.1.29:19180\nWORKER_JOIN_URL=http://10.0.1.29:19181\n"
+    )
+    if role == "web":
+        fields += "WEB_ENDPOINT=10.0.1.160:19184\n" + REMOTE + BUSINESS
+    if role == "communication":
+        fields += REMOTE + COMMUNICATION
+    calls = []
+
+    def reply(request):
+        assert str(request.url) == "http://10.0.1.29:19185/_cluster/roles/join"
+        assert code not in request.content.decode()
+        assert json.loads(request.content) == {
+            "site": "office",
+            "role": role,
+            "digest": role_digest(code),
+        }
+        calls.append(request.url)
+        return httpx.Response(200, json={"sealed": seal_role(code, "office", role, identity)})
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(reply), **kw)
+    )
+    with pytest.raises(local.JoinRequired) as required:
+        host(role, fields)
+    assert required.value.role == role
+    assert not required.value.start_pg
+    local.prepare(tmp_path, str(tmp_path), code)
+    _, services = host(role, fields)
+    assert len(calls) == 1 and code not in json.dumps(services)
+    assert code not in (tmp_path / "secrets/local.json").read_text()
+    if role == "edge":
+        assert not (tmp_path / "secrets/im-identity").exists()
+        assert (tmp_path / "data/edge/secrets/edge_key").read_text() == edge_key("office", identity)
+    else:
+        assert (tmp_path / "secrets/im-identity").read_text() == identity
+        (tmp_path / "secrets/im-identity").unlink()
+        with pytest.raises(ValueError, match="im-identity"):
+            host(role, fields)
+
+
+@pytest.mark.parametrize("role", ["web", "communication", "edge"])
+def test_pg_starts_before_remote_role_enrollment(host, tmp_path, monkeypatch, role):
+    local = importlib.import_module("local_config")
+    provisioning = importlib.import_module("provisioning")
+    fields = (
+        "CONTROL_ENDPOINT=10.0.1.29:18081\nIM_ENDPOINT=10.0.1.159:8090\n"
+        "PUBLIC_URL=http://10.0.1.159:19180\nWORKER_JOIN_URL=http://10.0.1.159:19181\n"
+        + ("WEB_ENDPOINT=10.0.1.159:18080\n" if role == "web" else "")
+        + BUSINESS
+        + COMMUNICATION
+    )
+    with pytest.raises(local.JoinRequired) as required:
+        host("pg," + role, fields)
+    assert required.value.role == role and required.value.start_pg
+    settings = provisioning.config(tmp_path / ".env")
+    pg = local.local_material(tmp_path, settings, "pg")
+    pin = (tmp_path / "site.fingerprint").read_bytes()
+    record = tmp_path / "installed.json"
+    record.write_text('["pg"]')
+    with pytest.raises(local.JoinRequired) as retry:
+        local.prepare(tmp_path, str(tmp_path))
+    assert retry.value.start_pg
+    monkeypatch.setattr(local, "claim_material", lambda fields, name, code: "s" * 64)
+    local.prepare(tmp_path, str(tmp_path), "test")
+    assert "pending_role" not in json.loads((tmp_path / "secrets/local.json").read_bytes())
+    assert pg == local.local_material(tmp_path, settings, "pg")
+    assert pin == (tmp_path / "site.fingerprint").read_bytes()
+    assert (
+        local.local_material(tmp_path, settings, role)["edge_key" if role == "edge" else "identity"]
+        == "s" * 64
+    )
+    record.write_text(json.dumps(["pg", role]))
+    if role != "edge":
+        (tmp_path / "secrets/im-identity").unlink()
+        with pytest.raises(ValueError, match="im-identity"):
+            local.prepare(tmp_path, str(tmp_path), "test")
+
+
 @pytest.mark.parametrize(
     "other",
     [

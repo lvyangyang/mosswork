@@ -513,6 +513,24 @@ def test_pending_dynamic_worker_is_fenced_only_for_this_batch(sync, pair, monkey
         assert repo.nodes()[0]["state"] == "ready"
 
 
+def test_postgres_web_discovery_filters_by_lease_and_role(pair):
+    from octop.infra.db.pool import PostgresPool
+    from octop.infra.db.repos.execution import ExecutionRepo
+
+    with psycopg.connect(pair[0]) as conn:
+        conn.execute(
+            "CREATE TABLE execution_nodes(node_id TEXT,role TEXT,state TEXT,lease_until BIGINT)"
+        )
+        conn.execute("""INSERT INTO execution_nodes VALUES
+            ('web@10.1.1.1:8088','web','ready',4102444800),
+            ('web@10.1.1.2:8088','web','stopped',4102444800),
+            ('web@10.1.1.3:8088','web','ready',1),
+            ('web-old','web','ready',4102444800),
+            ('worker-a','worker','ready',4102444800)""")
+    with closing(PostgresPool(pair[0])) as pool:
+        assert ExecutionRepo(pool).ready_web_addresses() == ["10.1.1.1:8088"]
+
+
 def test_each_web_must_arrive_even_after_shutdown(sync, pair, monkeypatch):
     monkeypatch.setenv("MOSSWORK_LOCAL_SITE", "office")
     monkeypatch.setenv("MOSSWORK_DYNAMIC_WORKERS", "1")
