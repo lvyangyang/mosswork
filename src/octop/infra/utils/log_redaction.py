@@ -7,7 +7,7 @@ import re
 import traceback
 from types import TracebackType
 
-_QUERY_SECRET = re.compile(r"(?i)([?&](?:token|access_token|api_key|ticket)=)[^\s&\"']+")
+_QUERY_SECRET = re.compile(r"(?i)([?&](?:token|access_token|api_key|key|ticket)=)[^\s&\"']+")
 
 _DIAGNOSTIC_SECRETS = re.compile(
     r"(?i)(\b(?:authorization|api[_-]?key|access_token|refresh_token|password|"
