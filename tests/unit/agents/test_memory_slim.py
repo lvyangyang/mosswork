@@ -33,6 +33,8 @@ def make_manager(tmp_path):
     registry = AgentManager.__new__(AgentManager)
     registry._managed_backend = None
     registry._managed_backend_started = False
+    registry._idle_sweep = None
+    registry._hosted_chats = None
     registry.runtime_last_used = {}
     registry._reload_dirty = set()
     registry._reload_tasks = {}
@@ -220,7 +222,10 @@ def test_memory_dashboard_rejects_busy_before_opening_database(phase, monkeypatc
     current = {"phase": phase}
     host = SimpleNamespace(
         app_runtime=SimpleNamespace(
-            agent_registry=SimpleNamespace(memory_slim=SimpleNamespace(status=lambda _: current))
+            agent_registry=SimpleNamespace(
+                is_private_acp=lambda _: False,
+                memory_slim=SimpleNamespace(status=lambda _: current),
+            )
         )
     )
     kwargs = {

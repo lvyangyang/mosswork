@@ -57,6 +57,30 @@ def windows_python_command(command: str) -> list[str] | None:
     return [executable, "-X", "utf8", "-u", "-c", code]
 
 
+def command_search_path(*tool_dirs: str) -> str:
+    """PATH for local tools: bundled directories, the host PATH, then system fallbacks."""
+    if sys.platform == "win32":
+        root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        system32 = ntpath.join(root, "System32")
+        fallbacks = [
+            system32,
+            root,
+            ntpath.join(system32, "Wbem"),
+            ntpath.join(system32, "WindowsPowerShell", "v1.0"),
+        ]
+    else:
+        fallbacks = os.defpath.split(os.pathsep)
+    inherited = os.environ.get("PATH", "").split(os.pathsep)
+    entries: dict[str, str] = {}
+    for entry in (*tool_dirs, *inherited, *fallbacks):
+        if sys.platform == "win32":
+            entry = entry.removeprefix('"').removesuffix('"')
+        # Relative entries would resolve against the project directory.
+        if Path(entry).is_absolute():
+            entries.setdefault(os.path.normcase(entry), entry)
+    return os.pathsep.join(entries.values())
+
+
 def atomic_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = path.with_suffix(".tmp")
@@ -112,6 +136,17 @@ class ProjectProcesses:
             "LC_ALL",
             "HOME",
             "USERPROFILE",
+            # Windows programs locate their installs and settings through these.
+            "PATHEXT",
+            "SYSTEMDRIVE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "PROGRAMDATA",
+            "PROGRAMFILES",
+            "PROGRAMFILES(X86)",
+            "PROGRAMW6432",
+            "COMMONPROGRAMFILES",
+            "COMMONPROGRAMFILES(X86)",
         )
         env = {key: os.environ[key] for key in allowed if key in os.environ}
         env.update(

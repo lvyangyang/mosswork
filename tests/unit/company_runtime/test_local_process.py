@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from octop.infra.company_runtime.local import ProjectBackend, windows_python_command
+from octop.infra.company_runtime.processes import command_search_path
 
 
 @pytest.mark.parametrize("python_options", ["", "-u "])
@@ -191,3 +192,35 @@ async def test_cancel_during_log_setup_stops_the_already_started_process(tmp_pat
         for process in spawned:
             if process.returncode is None:
                 await backend.stop_process(process)
+
+
+def test_search_path_keeps_bundled_tools_first_and_adds_host_entries(tmp_path, monkeypatch):
+    bundled, host = str(tmp_path / "bundled"), str(tmp_path / "host tools")
+    host_entry = f'"{host}"' if os.name == "nt" else host
+    monkeypatch.setenv("PATH", os.pathsep.join([host_entry, ".", "", bundled]))
+    entries = command_search_path(bundled, "").split(os.pathsep)
+    assert entries[:2] == [bundled, host]
+    assert entries.count(bundled) == 1
+    assert all(os.path.isabs(entry) for entry in entries)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows system commands")
+@pytest.mark.asyncio
+async def test_windows_tools_find_system_commands_without_host_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local app data"))
+    monkeypatch.setenv("COMPANY_TEST_SECRET", "must-not-leak")
+    backend = ProjectBackend(
+        tmp_path, tmp_path / "state", lambda event: None, tool_path=command_search_path()
+    )
+    result = await backend.aexecute(
+        "where where && where tasklist && where powershell "
+        "&& powershell -NoProfile -NonInteractive -Command "
+        '"if ($env:COMPANY_TEST_SECRET) { exit 1 }; '
+        'Write-Output $env:PATHEXT; Write-Output $env:LOCALAPPDATA"',
+        timeout=30,
+    )
+    assert result.exit_code == 0, result.output
+    assert ".COM;.EXE;.BAT;.CMD" in result.output
+    assert "local app data" in result.output
