@@ -60,6 +60,7 @@ from octop.infra.company_runtime.local import (
 from octop.infra.company_runtime.memory_middleware import CompanyMemoryMiddleware
 from octop.infra.company_runtime.model_context import company_model_profile
 from octop.infra.company_runtime.model_retry import EmittingModelRetryMiddleware
+from octop.infra.company_runtime.processes import command_search_path
 from octop.infra.company_runtime.skill_services import desktop_skill_services
 from octop.infra.company_runtime.steer import CompanySteering
 from octop.infra.company_runtime.ui_stream import project_ui_chunk
@@ -296,8 +297,8 @@ class EnterpriseRuntime:
         bin_dir = Path(sys.executable).parent
         tool_bin = os.environ.get("MOSSWORK_COMPANY_TOOL_BIN")
         ffmpeg = shutil.which("ffmpeg", path=tool_bin) if tool_bin else shutil.which("ffmpeg")
-        self.tool_path = os.pathsep.join(
-            [str(bin_dir), str(Path(ffmpeg).parent) if ffmpeg else str(bin_dir), os.defpath]
+        self.tool_path = command_search_path(
+            str(bin_dir), str(Path(ffmpeg).parent) if ffmpeg else ""
         )
         if ffmpeg:
             process = await asyncio.create_subprocess_exec(
