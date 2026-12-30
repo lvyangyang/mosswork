@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from octop.infra.company_runtime.company_tools import _search
+from octop.infra.company_runtime.company_tools import company_web_search
 from octop.infra.error_diagnostics import ErrorDiagnostics, log_exception
 from octop.infra.errors import MossworkError
 
@@ -21,7 +21,7 @@ async def test_text_failure_reason_reaches_error_log(monkeypatch):
         "moss_harness.builtin.tools.web_search.load_web_search_tools", lambda _mode: [tool]
     )
     with pytest.raises(MossworkError) as raised:
-        await _search(None, {"query": "q"})
+        await company_web_search.ainvoke({"query": "q"})
     assert "fake_search: Error: quota exceeded" in str(raised.value)
     assert raised.value.details == {"reason": "company_web_search_failed"}
     assert "quota" not in str(raised.value.to_envelope(locale="zh"))

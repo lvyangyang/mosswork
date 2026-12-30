@@ -822,6 +822,15 @@ def test_build_harness_config_includes_search_knowledge_without_cron(
     assert any(isinstance(item, KnowledgeSearchHintMiddleware) for item in (cfg.middleware or []))
 
 
+def test_build_harness_config_registers_company_web_search(manager: AgentManager) -> None:
+    manager.employee_resources = object()
+
+    cfg = manager._build_harness_config(_row(agent_id="AGT001"))
+
+    assert cfg.tools is not None
+    assert "company_web_search" in {tool.name for tool in cfg.tools}
+
+
 def test_build_harness_config_defaults_local_shell_backend(manager: AgentManager) -> None:
     cfg = manager._build_harness_config(_row(agent_id="AGT001"))
     assert cfg.backend == _expected_default_backend(manager, "AGT001")

@@ -9,6 +9,8 @@ import hashlib
 import json
 from typing import Any
 
+from langchain_core.tools import tool
+
 from octop.infra.company_runtime.service import CompanyRuntimeService, denied
 from octop.infra.credits.runtime_billing import paid_company_call
 from octop.infra.db.repos.company_runtime import encode
@@ -39,11 +41,21 @@ async def search(svc: CompanyRuntimeService, task_id: str, body: dict[str, Any])
         "search",
         "web_search",
         body,
-        lambda: _search(svc, body),
+        lambda: _search(str(body["query"])),
     )
 
 
-async def _search(svc: CompanyRuntimeService, body: dict[str, Any]) -> dict[str, Any]:
+@tool
+async def company_web_search(query: str) -> str:
+    """Search the web using the company's assigned search provider.
+
+    Cite source URLs from the returned results.
+    """
+    result = await _search(query)
+    return str(result["content"])
+
+
+async def _search(query: str) -> dict[str, Any]:
     from moss_harness.builtin.tools.web_search import load_web_search_tools
 
     available = await offload(load_web_search_tools, "auto")
@@ -51,7 +63,6 @@ async def _search(svc: CompanyRuntimeService, body: dict[str, Any]) -> dict[str,
         raise denied("company_web_search_service_unavailable", 503)
     # Registry order determines which configured company provider serves the request.
     try:
-        query = str(body["query"])
         result = await asyncio.wait_for(
             available[0].ainvoke(_search_arguments(available[0].name, query)), 90
         )
