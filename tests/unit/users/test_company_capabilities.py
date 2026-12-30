@@ -34,11 +34,22 @@ async def test_capabilities_are_independent_grants_and_revocation_blocks_server_
         "administrator",
     )
     guard = ExpertAccessMiddleware(e.services, aid, lambda: e.service)
+    search_tools = [SimpleNamespace(name=name) for name in ("websearch", "company_web_search")]
+    model_request = SimpleNamespace(
+        tools=search_tools,
+        override=lambda **kwargs: SimpleNamespace(**kwargs),
+    )
     for capability, item in CAPABILITIES.items():
         await save(e, [selection(e, uid, ["source"], [capability])])
         await e.service.prepare(aid)
         assert await e.service.granted_capabilities(uid) == {capability}
         assert not await e.service.granted_capabilities(e.employees[1])
+        model = AsyncMock()
+        await guard.awrap_model_call(model_request, model)
+        expected_search_tools = (
+            search_tools if capability == SEARCH_CAPABILITY else search_tools[:1]
+        )
+        assert model.await_args.args[0].tools == expected_search_tools
         snapshot = await e.service.snapshot(uid, aid)
         assert f"skills/{item[1]}/SKILL.md" in snapshot["uploads"]
         for tool_name, required in TOOL_CAPABILITIES.items():

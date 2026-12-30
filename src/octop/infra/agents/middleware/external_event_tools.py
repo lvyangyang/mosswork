@@ -27,6 +27,7 @@ from octop.infra.utils.asyncio import offload
 
 # These builtins have the same per-operation price as their company runtime counterparts.
 _PAID_TOOLS = {
+    "company_web_search": "web_search",
     "tavily_search": "web_search",
     "brave_search": "web_search",
     "kimi_search": "web_search",

@@ -4718,6 +4718,10 @@ class AgentManager:
             merged_tools.extend(cron_tools)
         merged_tools.extend(credential_tools)
         merged_tools.extend(knowledge_tools)
+        if not team_host and self.employee_resources is not None:
+            from octop.infra.company_runtime.company_tools import company_web_search
+
+            merged_tools.append(company_web_search)
         merged_tools.extend(mobile_tools)
         merged_tools.extend(plugin_tools)
         # agent_list / ask_agent: PeerAgentMiddleware (team_enabled=True), not config.tools.
