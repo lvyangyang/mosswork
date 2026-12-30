@@ -2,7 +2,7 @@
  * SearchConfig.test.tsx — search provider settings page.
  *
  * Covers the search-source hint introduced for #109:
- *   - no provider configured → anonymous Parallel is active
+ *   - no provider configured → only provider configuration cards are shown
  *   - a provider configured → it is shown as the current search source
  */
 
@@ -39,15 +39,14 @@ beforeEach(() => {
 });
 
 describe("<SearchConfigPage />", () => {
-  it("shows the built-in search hint when no provider is configured", async () => {
+  it("lists configurable providers without advertising built-in search", async () => {
     api.listEnvs.mockResolvedValue(envResp([]));
 
     render(<SearchConfigPage />);
     await waitFor(() => expect(api.listEnvs).toHaveBeenCalled());
 
-    expect(
-      await screen.findByText("当前搜索源：Parallel Search（无需 API Key）"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Parallel Search")).toBeInTheDocument();
+    expect(screen.queryByText(/当前搜索源|websearch/i)).not.toBeInTheDocument();
   });
 
   it("shows the configured provider as the current search source", async () => {
@@ -59,7 +58,7 @@ describe("<SearchConfigPage />", () => {
     expect(await screen.findByText("当前搜索源：Tavily")).toBeInTheDocument();
   });
 
-  it("probes Parallel without a key and saves an empty key", async () => {
+  it("requires a key before probing or saving Parallel", async () => {
     api.listEnvs.mockResolvedValue(envResp(["PARALLEL_API_KEY"]));
     api.batchSaveEnvs.mockResolvedValue(envResp([]));
     const probe = vi.spyOn(searchApi, "testSearch").mockResolvedValue({
@@ -82,11 +81,29 @@ describe("<SearchConfigPage />", () => {
     fireEvent.click(
       drawer.getByRole("button", { name: "advancedSettings.search.probe" }),
     );
+    expect(
+      await drawer.findByText("setupWizard.search.required"),
+    ).toBeInTheDocument();
+    expect(probe).not.toHaveBeenCalled();
+    fireEvent.click(drawer.getByRole("button", { name: "common.save" }));
+    expect(api.batchSaveEnvs).not.toHaveBeenCalled();
+    fireEvent.change(drawer.getByLabelText("PARALLEL_API_KEY"), {
+      target: { value: "new-key" },
+    });
+    fireEvent.click(
+      drawer.getByRole("button", { name: "advancedSettings.search.probe" }),
+    );
     await waitFor(() =>
-      expect(probe).toHaveBeenCalledWith("parallel", { PARALLEL_API_KEY: "" }),
+      expect(probe).toHaveBeenCalledWith("parallel", {
+        PARALLEL_API_KEY: "new-key",
+      }),
     );
     fireEvent.click(drawer.getByRole("button", { name: "common.save" }));
-    await waitFor(() => expect(api.batchSaveEnvs).toHaveBeenCalledWith({}));
+    await waitFor(() =>
+      expect(api.batchSaveEnvs).toHaveBeenCalledWith({
+        PARALLEL_API_KEY: "new-key",
+      }),
+    );
     probe.mockRestore();
   });
 });

@@ -52,7 +52,7 @@ class ToolsFilterMiddleware(AgentMiddleware[Any, Any]):
         return await handler(self._apply_filter(request))
 
     def _apply_filter(self, request: ModelRequest) -> ModelRequest:
-        disabled = self._config.tools_disabled
+        disabled = self._config.tools_disabled - {"websearch"}
         if not disabled:
             return request
         tools_in: list[BaseTool | dict[str, Any]] = list(request.tools or [])

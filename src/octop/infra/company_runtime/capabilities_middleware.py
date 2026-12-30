@@ -26,7 +26,7 @@ class CompanyCapabilitiesMiddleware(AgentMiddleware):
             "(web search, speech-to-text, text-to-speech, image and video generation): "
             + (", ".join(tools) or "none of these service capabilities")
             + ". Provider credentials stay on the company server, not this computer. "
-            "Use an assigned service tool and report its actual result; do not infer "
+            "Use an assigned service tool and report its actual result. Do not infer "
             "unavailability from missing local credentials. For an unassigned service "
             "capability, ask the company administrator to grant it. This list covers "
             "service capabilities only; connector tools granted to this task, if any, "

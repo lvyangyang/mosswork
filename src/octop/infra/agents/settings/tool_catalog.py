@@ -17,6 +17,7 @@ CRITICAL_TOOLS: frozenset[str] = frozenset(
         "task",
     }
 )
+FIXED_TOOLS = CRITICAL_TOOLS | {"websearch"}
 
 # Conditionally loaded tools — marked ``available=false`` when gated off.
 _WEB_SEARCH_TOOLS: frozenset[str] = frozenset(
@@ -105,7 +106,7 @@ def normalize_tools_disabled(raw: object) -> list[str]:
     if not isinstance(raw, list):
         return []
     names = {str(x).strip() for x in raw if str(x).strip()}
-    return sorted(names - CRITICAL_TOOLS)
+    return sorted(names - FIXED_TOOLS)
 
 
 def tools_disabled_set(cfg: Mapping[str, Any]) -> set[str]:
@@ -181,7 +182,7 @@ def effective_tools_disabled(
             registered_tools=registered_plugin_tools,
             global_plugins=global_plugins,
         )
-    return disabled - CRITICAL_TOOLS
+    return disabled - FIXED_TOOLS
 
 
 def builtin_tool_available(
@@ -217,6 +218,7 @@ __all__ = [
     "BUILTIN_TOOL_CATALOG",
     "BuiltinToolEntry",
     "CRITICAL_TOOLS",
+    "FIXED_TOOLS",
     "agent_plugin_enabled",
     "builtin_tool_available",
     "effective_tools_disabled",

@@ -14,7 +14,7 @@ import httpx
 from langchain_core.tools import tool
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, TextContent
 
 PARALLEL_MCP_URL = "https://mcp.parallel.ai/mcp"
 
@@ -34,7 +34,15 @@ async def request_parallel_search(
             ClientSession(read, write) as session,
         ):
             await session.initialize()
-            return await session.call_tool("web_search", {"objective": objective, "search_queries": search_queries})
+            # The tool is known up front. Avoid a tools/list round trip for schema
+            # discovery after a successful search on this short-lived session.
+            request = CallToolRequest(
+                params=CallToolRequestParams(
+                    name="web_search",
+                    arguments={"objective": objective, "search_queries": search_queries},
+                )
+            )
+            return await session.send_request(ClientRequest(request), CallToolResult)
 
 
 @tool

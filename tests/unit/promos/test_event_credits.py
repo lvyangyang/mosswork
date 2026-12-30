@@ -599,6 +599,9 @@ async def test_web_tool_payment_uses_provider_result_and_operation_id(tmp_path, 
         await mw.awrap_tool_call(req, provider)
     assert denied.value.code == ErrorCode.CREDIT_EXHAUSTED
     assert count == 2
+    call.update(name="websearch", id="public-search")
+    assert (await mw.awrap_tool_call(req, provider)).content == "answer"
+    assert count == 3
     with pool.connect() as conn:
         charges = conn.execute(
             "SELECT delta_micro_cny FROM credit_ledger WHERE user_id=? AND kind='consume'", (user,)

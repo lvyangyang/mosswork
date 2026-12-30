@@ -26,7 +26,6 @@ interface SearchProvider {
   descriptionKey: string;
   docs_url?: string;
   keys: string[];
-  optionalKey?: boolean;
   configured: boolean;
 }
 
@@ -69,7 +68,6 @@ const SEARCH_PROVIDERS: SearchProvider[] = [
     descriptionKey: "setupWizard.search.providers.parallel.desc",
     docs_url: "https://parallel.ai/mcp",
     keys: ["PARALLEL_API_KEY"],
-    optionalKey: true,
     configured: false,
   },
 ];
@@ -237,7 +235,7 @@ function ConfigureDrawer({
               label={key}
               rules={[
                 {
-                  required: !provider.optionalKey,
+                  required: true,
                   whitespace: true,
                   message: t("setupWizard.search.required", { key }),
                 },
@@ -271,12 +269,7 @@ function ConfigureDrawer({
               }
             >
               <Input.Password
-                placeholder={t(
-                  provider.optionalKey
-                    ? "setupWizard.search.optionalKey"
-                    : "setupWizard.search.required",
-                  { key },
-                )}
+                placeholder={t("setupWizard.search.required", { key })}
                 autoComplete="new-password"
               />
             </Form.Item>
@@ -333,11 +326,8 @@ export default function SearchConfigPage() {
 
   const configuredProviders = providers.filter((p) => p.configured);
   const configuredCount = configuredProviders.length;
-  const usesAnonymous = configuredCount === 0;
-  const isActive = (provider: SearchProvider) =>
-    provider.configured || (usesAnonymous && provider.id === "parallel");
   const sortedProviders = [...providers].sort(
-    (a, b) => Number(isActive(b)) - Number(isActive(a)),
+    (a, b) => Number(b.configured) - Number(a.configured),
   );
 
   if (loading) {
@@ -356,40 +346,33 @@ export default function SearchConfigPage() {
         description={t("advancedSettings.search.desc")}
       />
 
-      <div className={`${styles.status} ${styles.statusOk}`}>
-        <span className={styles.statusIcon} aria-hidden="true">
-          <CheckCircle size={18} />
-        </span>
-        <div className={styles.statusBody}>
-          <p className={styles.statusTitle}>
-            {usesAnonymous
-              ? t(
-                  "advancedSettings.search.sourceBuiltinTitle",
-                  "当前搜索源：Parallel Search（无需 API Key）",
-                )
-              : t(
-                  "advancedSettings.search.sourceConfiguredTitle",
-                  "当前搜索源：{{name}}",
-                  {
-                    name: configuredProviders
-                      .map((provider) => provider.name)
-                      .join(", "),
-                  },
-                )}
-          </p>
-          <p className={styles.statusDesc}>
-            {t(
-              usesAnonymous
-                ? "advancedSettings.search.sourceBuiltinDesc"
-                : "advancedSettings.search.sourceConfiguredDesc",
-            )}
-          </p>
+      {configuredCount > 0 && (
+        <div className={`${styles.status} ${styles.statusOk}`}>
+          <span className={styles.statusIcon} aria-hidden="true">
+            <CheckCircle size={18} />
+          </span>
+          <div className={styles.statusBody}>
+            <p className={styles.statusTitle}>
+              {t(
+                "advancedSettings.search.sourceConfiguredTitle",
+                "当前搜索源：{{name}}",
+                {
+                  name: configuredProviders
+                    .map((provider) => provider.name)
+                    .join(", "),
+                },
+              )}
+            </p>
+            <p className={styles.statusDesc}>
+              {t("advancedSettings.search.sourceConfiguredDesc")}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className={styles.grid}>
         {sortedProviders.map((provider) => {
-          const active = isActive(provider);
+          const active = provider.configured;
           const needsSetup = !active;
           const logo = searchProviderLogo(provider.id);
           const cardClass = [
@@ -436,11 +419,7 @@ export default function SearchConfigPage() {
                   {active ? (
                     <span className={`${styles.badge} ${styles.badgeActive}`}>
                       <Check size={11} />
-                      {t(
-                        usesAnonymous
-                          ? "setupWizard.search.noKey"
-                          : "setupWizard.search.configured",
-                      )}
+                      {t("setupWizard.search.configured")}
                     </span>
                   ) : (
                     <span className={`${styles.badge} ${styles.badgeSetup}`}>

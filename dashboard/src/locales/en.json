@@ -931,7 +931,7 @@
           "desc": "Moonshot AI with built-in web search capability"
         },
         "parallel": {
-          "desc": "Real-time web search with an anonymous free tier"
+          "desc": "Real-time web search using your Parallel API key"
         }
       },
       "test": "Test Connection",
@@ -940,7 +940,6 @@
       "saveSuccess": "{{name}} configuration saved",
       "saveFailed": "Failed to save configuration",
       "required": "{{key}} is required",
-      "optionalKey": "{{key}} (optional)",
       "noKey": "No API key",
       "configuredCount": "{{count}} of {{total}} search providers configured",
       "getApiKey": "Get API Key",
@@ -2094,6 +2093,7 @@
     "brave_search": "Brave web search",
     "google_search": "Google web search",
     "kimi_search": "Kimi web search",
+    "websearch": "Web search",
     "parallel_search_web_search": "Parallel web search",
     "searchfree_search": "AI web search",
     "cronjob_list": "List cron jobs",
@@ -4345,8 +4345,6 @@
       "configure": "Configure",
       "configureTitle": "Configure {{name}}",
       "probe": "Probe",
-      "sourceBuiltinTitle": "Current search source: Parallel Search (no API key)",
-      "sourceBuiltinDesc": "When no provider has credentials, mosswork uses Parallel Search's rate-limited anonymous access.",
       "sourceConfiguredTitle": "Current search source: {{name}}",
       "sourceConfiguredDesc": "Automatic search uses the providers with credentials configured."
     },

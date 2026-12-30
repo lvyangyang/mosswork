@@ -249,6 +249,7 @@ async def test_native_company_capability_tools_and_artifacts(company, tmp_path, 
         assert events[-1]["status"] == "completed", json.dumps(events[-1])
         assert not observed["results"], observed
         assert names[kind] in observed["tools"][0], observed
+        assert "websearch" in observed["tools"][0], observed
         assert (
             "Image and video generation tools are not configured" not in observed["prompts"][0]
         ), observed["prompts"][0][-1500:]
@@ -261,7 +262,17 @@ async def test_native_company_capability_tools_and_artifacts(company, tmp_path, 
 
 
 @pytest.mark.asyncio
-async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path):
+async def test_native_snapshot_allows_public_search_without_company_grants(
+    company, tmp_path, monkeypatch
+):
+    from moss_harness.builtin.tools.web_search import websearch
+
+    public_search = AsyncMock(return_value="https://example.test public search result")
+
+    async def search(query: str) -> str:
+        return await public_search(query)
+
+    monkeypatch.setattr(websearch, "exa_search", search)
     server, client, _, _ = company
     install_agent(server)
     server.employee_resources = SimpleNamespace(
@@ -271,6 +282,7 @@ async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path)
         granted_capabilities=AsyncMock(return_value=set()),
     )
     observed = []
+    results = []
 
     class Model:
         def bind_tools(self, tools):
@@ -278,8 +290,23 @@ async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path)
             return self
 
         async def astream(self, messages):
+            results.extend(
+                message.content for message in messages if isinstance(message, ToolMessage)
+            )
+            if results:
+                yield AIMessageChunk(content="Done", id="answer")
+                return
             yield AIMessageChunk(
-                content="Ask the administrator to assign company capabilities.", id="answer"
+                content="",
+                id="invoke",
+                tool_call_chunks=[
+                    {
+                        "name": "websearch",
+                        "args": json.dumps({"query": "public search query"}),
+                        "id": "public-search",
+                        "index": 0,
+                    }
+                ],
             )
 
     server.app_runtime.agent_registry.get_agent("expert").model_factory.get_chat_model = (
@@ -292,11 +319,14 @@ async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path)
                 "task_id": "unassigned",
                 "thread_id": "thread1",
                 "agent_id": "expert",
-                "text": "generate media",
+                "text": "search the public web",
             }
         )
         await asyncio.wait_for(runtime.work["thread1"], 15)
         assert events[-1]["status"] == "completed", events[-1]
         assert not {item[4] for item in CAPABILITIES.values()}.intersection(observed)
+        assert "websearch" in observed
+        public_search.assert_awaited_once_with("public search query")
+        assert results == ["https://example.test public search result"]
     finally:
         await runtime.close()

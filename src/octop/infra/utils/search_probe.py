@@ -22,7 +22,7 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "brave": ("BRAVE_API_KEY",),
     "google": ("GOOGLE_API_KEY", "GOOGLE_CSE_ID"),
     "kimi": ("MOONSHOT_API_KEY",),
-    "parallel": (),
+    "parallel": ("PARALLEL_API_KEY",),
 }
 
 
@@ -73,7 +73,7 @@ async def _probe(provider_id: str, env_vars: Mapping[str, str]) -> dict[str, Any
         }
 
     if provider_id == "parallel":
-        return await _parallel(env_vars.get("PARALLEL_API_KEY", "").strip())
+        return await _parallel(env_vars["PARALLEL_API_KEY"].strip())
 
     creds = {k: str(env_vars[k]).strip() for k in _REQUIRED[provider_id]}
     async with httpx.AsyncClient(timeout=_TIMEOUT_S) as client:

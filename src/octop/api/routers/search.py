@@ -40,7 +40,7 @@ class TestSearchResponse(BaseModel):
     description=(
         "Run a one-shot query against a web-search provider using the supplied "
         "env vars (TAVILY_API_KEY, BRAVE_API_KEY, GOOGLE_API_KEY + GOOGLE_CSE_ID, "
-        "MOONSHOT_API_KEY, or optional PARALLEL_API_KEY). Credentials are never persisted."
+        "MOONSHOT_API_KEY, or PARALLEL_API_KEY). Credentials are never persisted."
     ),
 )
 async def test_search_provider(
