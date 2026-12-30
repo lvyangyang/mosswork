@@ -151,6 +151,7 @@ class ExternalEventToolMiddleware(AgentMiddleware[Any, Any]):
         if name in {
             "browser_use",
             "web_fetch",
+            "websearch",
             "search_knowledge",
             "agent_list",
             "ask_agent",

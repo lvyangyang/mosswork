@@ -42,6 +42,7 @@ DESKTOP_LOCAL_TOOLS = frozenset(
         "memory_get",
         "remember",
         "search_knowledge",
+        "websearch",
         "company_generate_image",
         "company_generate_video",
         "company_synthesize_speech",

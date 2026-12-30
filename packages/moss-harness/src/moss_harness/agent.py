@@ -28,6 +28,7 @@ from moss_harness.builtin.tools.env_file import build_env_file_tools
 from moss_harness.builtin.tools.media_generation import build_media_generation_tools
 from moss_harness.builtin.tools.send_file import build_send_file_to_user_tool
 from moss_harness.builtin.tools.web_search import load_web_search_tools
+from moss_harness.builtin.tools.web_search.websearch import websearch
 from moss_harness.config import HarnessAgentConfig
 from moss_harness.init import InitResult
 from moss_harness.llm.factory import ChatModelFactory
@@ -1346,6 +1347,7 @@ class HarnessAgent:
         tools: list[Any] = [
             CurrentTimeTool(cfg.default_timezone).as_tool(),
             web_fetch,
+            websearch,
             browser_use,
             build_desktop_screenshot_tool(self._workspace),
             build_send_file_to_user_tool(self._workspace),

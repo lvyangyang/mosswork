@@ -756,11 +756,9 @@ class HarnessAgentConfig:
     default_timezone: str | None = None
 
     # —— Optional web-search builtin tools ——
-    # Auto by default: configured providers are loaded. When no provider
-    # credentials are present, anonymous Parallel search is loaded. Accepted values:
-    #   - ``"auto"`` / ``True`` (default): configured providers, or Parallel
-    #     when none are configured (tavily / brave / google / kimi / parallel).
-    #   - ``False``: no web-search tools loaded.
+    # The built-in websearch tool is always loaded separately.
+    #   - ``"auto"`` / ``True`` (default): providers with credentials.
+    #   - ``False``: no additional search providers loaded.
     #   - ``"all"``: every provider is loaded; the ones missing env vars
     #     return a plain-text error string when invoked.
     #   - ``["tavily", "kimi"]``: an explicit list. Unknown names raise

@@ -14,6 +14,7 @@ from octop.infra.agents.plugins.plugin_tool_defaults import merge_plugins_tool_s
 from octop.infra.agents.settings.tool_catalog import (
     BUILTIN_TOOL_CATALOG,
     CRITICAL_TOOLS,
+    FIXED_TOOLS,
     agent_plugin_enabled,
     builtin_tool_available,
     normalize_tools_disabled,
@@ -274,7 +275,7 @@ async def patch_tool_setting(
             detail="team host tools are fixed to member dispatch",
         )
     if body.source == "builtin":
-        if name in CRITICAL_TOOLS:
+        if name in FIXED_TOOLS:
             raise HTTPException(
                 status_code=400,
                 detail=f"tool {name!r} cannot be disabled",

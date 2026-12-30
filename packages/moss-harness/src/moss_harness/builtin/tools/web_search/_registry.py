@@ -16,8 +16,7 @@ The registry exposes two entry points:
 Policies accepted by ``HarnessAgentConfig.web_search_tools``:
 
 - ``False`` (default): no web-search tools are auto-loaded.
-- ``True`` / ``"auto"``: configured providers are loaded. When none are
-  configured, the anonymous ``parallel`` provider is loaded.
+- ``True`` / ``"auto"``: configured providers are loaded.
 - ``"all"``: every provider is loaded *unconditionally* — useful for
   testing; tools without their env var return an "Error: ..." string
   on invocation.
@@ -108,14 +107,15 @@ def load_web_search_tools(
         configured = [
             loader() for env_vars, loader in WEB_SEARCH_PROVIDERS.values() if env_vars and _provider_available(env_vars)
         ]
-        if os.getenv("PARALLEL_API_KEY", "").strip() or not configured:
+        if os.getenv("PARALLEL_API_KEY", "").strip():
             configured.append(_load_parallel())
         return configured
     if policy == "all":
         return [loader() for _, loader in WEB_SEARCH_PROVIDERS.values()]
 
     # Explicit list.
-    names = list(policy)
+    # Earlier builds accepted the built-in search name in this list.
+    names = [name for name in policy if name not in {"websearch", "exa"}]
     unknown = [n for n in names if n not in WEB_SEARCH_PROVIDERS]
     if unknown:
         raise ValueError(

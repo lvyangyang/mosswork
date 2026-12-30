@@ -49,7 +49,7 @@ async def _search(svc: CompanyRuntimeService, body: dict[str, Any]) -> dict[str,
     available = await offload(load_web_search_tools, "auto")
     if not available:
         raise denied("company_web_search_service_unavailable", 503)
-    # Registry order prefers configured company providers over the public fallback.
+    # Registry order determines which configured company provider serves the request.
     try:
         query = str(body["query"])
         result = await asyncio.wait_for(

@@ -10,9 +10,7 @@ from octop.infra.utils import search_probe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("api_key", "is_error"), [("", False), ("test-key", True)])
-async def test_parallel_probe_accepts_optional_key_and_reports_mcp_errors(
-    monkeypatch, api_key, is_error
-):
+async def test_parallel_probe_requires_key_and_reports_mcp_errors(monkeypatch, api_key, is_error):
     from unittest.mock import AsyncMock
 
     from mcp.types import CallToolResult, TextContent
@@ -30,6 +28,10 @@ async def test_parallel_probe_accepts_optional_key_and_reports_mcp_errors(
 
     result = await search_probe.probe_search_provider("parallel", env)
 
+    if not api_key:
+        request.assert_not_awaited()
+        assert result["error_type"] == "invalid_config"
+        return
     request.assert_awaited_once()
     assert request.await_args.kwargs["api_key"] == api_key
     assert result["success"] is not is_error
