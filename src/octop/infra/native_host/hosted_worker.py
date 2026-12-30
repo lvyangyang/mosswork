@@ -9,6 +9,8 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass
+from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -262,6 +264,11 @@ class _WindowsProtocolOutput(asyncio.WriteTransport):
 
 
 async def main() -> None:
+    if os.name == "nt" and find_spec("numpy") is not None:
+        # Deep Agents loads the optional Bedrock middleware during graph
+        # construction. Load NumPy's Windows DLLs before ACP starts its stdin
+        # reader thread, so the first prompt cannot stall on that import.
+        import_module("numpy")
     reader, writer = await stdio_streams(limit=FRAME_LIMIT)
     if os.name == "nt":
         # ACP's Windows writer looks up sys.stdout on every write. Keep the
